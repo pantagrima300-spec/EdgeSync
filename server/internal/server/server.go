@@ -1,0 +1,203 @@
+// Package server is the HTTP/WebSocket front door of the relay: it upgrades connections,
+// enforces transport-level policy (origin, read limit, liveness pings) and hands each
+// connection to the hub. It contains no sync logic.
+package server
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"log/slog"
+	"net"
+	"net/http"
+	"regexp"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"github.com/coder/websocket"
+
+	"edgesync/server/internal/hub"
+)
+
+var workspaceIDPattern = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
+
+// Server wires the hub to HTTP.
+type Server struct {
+	cfg      Config
+	hub      *hub.Hub
+	log      *slog.Logger
+	draining atomic.Bool
+}
+
+// New validates cfg and builds a server. The returned Server is ready to serve through
+// Handler (e.g. httptest) or Run.
+func New(cfg Config, log *slog.Logger) (*Server, error) {
+	if err := cfg.Validate(); err != nil {
+		return nil, err
+	}
+	if log == nil {
+		log = slog.New(slog.DiscardHandler)
+	}
+	return &Server{cfg: cfg, hub: hub.New(cfg.Hub), log: log}, nil
+}
+
+// Hub exposes the hub (stats, shutdown) to callers and tests.
+func (s *Server) Hub() *hub.Hub { return s.hub }
+
+// Drain makes /healthz report 503 and refuses new upgrades. Run calls it first on shutdown
+// so load balancers stop routing here before connections are closed.
+func (s *Server) Drain() { s.draining.Store(true) }
+
+// Handler returns the HTTP routes.
+func (s *Server) Handler() http.Handler {
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /ws/{workspaceId}", s.handleWS)
+	mux.HandleFunc("GET /healthz", s.handleHealth)
+	return mux
+}
+
+func (s *Server) handleWS(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("workspaceId")
+	if !workspaceIDPattern.MatchString(id) {
+		http.Error(w, "invalid workspace id", http.StatusBadRequest)
+		return
+	}
+	if s.draining.Load() {
+		http.Error(w, "shutting down", http.StatusServiceUnavailable)
+		return
+	}
+
+	c, err := websocket.Accept(w, r, &websocket.AcceptOptions{
+		OriginPatterns: s.cfg.AllowedOrigins,
+		// Compression stays off (the library default): it costs CPU and memory per
+		// connection, and Yjs updates are already compact binary.
+	})
+	if err != nil {
+		// Accept has already written the HTTP error (403 for a bad origin, 400 for a
+		// malformed upgrade). The URL is deliberately not logged: M4 puts a JWT in it.
+		s.log.Warn("websocket upgrade refused", "remote", r.RemoteAddr, "err", err.Error())
+		return
+	}
+	// The library's default read limit is 32 KiB, far below a full-state upload.
+	c.SetReadLimit(int64(s.cfg.Hub.MaxFrameBytes))
+
+	// ctx lives as long as this handler. (After the connection is hijacked, net/http only
+	// cancels the request context when the handler returns.)
+	ctx, cancel := context.WithCancel(r.Context())
+	var pinger sync.WaitGroup
+	pinger.Add(1)
+	go func() {
+		defer pinger.Done()
+		s.pingLoop(ctx, c)
+	}()
+
+	s.log.Info("peer connected", "workspace", id, "remote", r.RemoteAddr)
+	conn := &wsConn{c: c, closeTimeout: s.cfg.CloseTimeout}
+	err = s.hub.Serve(ctx, id, conn)
+
+	cancel()
+	pinger.Wait() // no goroutine of this connection outlives the handler
+	s.logServeEnd(id, r.RemoteAddr, err)
+}
+
+func (s *Server) logServeEnd(id, remote string, err error) {
+	var ce *hub.CloseError
+	switch {
+	case err == nil:
+		s.log.Info("peer disconnected", "workspace", id, "remote", remote)
+	case errors.As(err, &ce):
+		s.log.Info("peer closed by relay", "workspace", id, "remote", remote, "code", ce.Code, "reason", ce.Reason)
+	default:
+		s.log.Warn("peer refused", "workspace", id, "remote", remote, "err", err.Error())
+	}
+}
+
+// pingLoop drops peers that stop answering. coder's Ping only completes while another
+// goroutine is reading, which the hub's reader always is.
+func (s *Server) pingLoop(ctx context.Context, c *websocket.Conn) {
+	ticker := time.NewTicker(s.cfg.PingInterval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			pctx, cancel := context.WithTimeout(ctx, s.cfg.PongTimeout)
+			err := c.Ping(pctx)
+			cancel()
+			if err != nil {
+				if ctx.Err() == nil {
+					s.log.Info("peer stopped answering pings; dropping")
+					_ = c.CloseNow() // makes the hub's blocked Read return, unwinding the peer
+				}
+				return
+			}
+		}
+	}
+}
+
+type healthResponse struct {
+	Status     string `json:"status"`
+	Rooms      int64  `json:"rooms"`
+	Peers      int64  `json:"peers"`
+	FramesIn   int64  `json:"frames_in"`
+	FramesOut  int64  `json:"frames_out"`
+	Kicks      int64  `json:"kicks"`
+	Rejected   int64  `json:"rejected"`
+	Duplicates int64  `json:"duplicates"`
+}
+
+func (s *Server) handleHealth(w http.ResponseWriter, _ *http.Request) {
+	st := s.hub.Stats()
+	resp := healthResponse{
+		Status: "ok", Rooms: st.Rooms, Peers: st.Peers,
+		FramesIn: st.FramesIn, FramesOut: st.FramesOut,
+		Kicks: st.Kicks, Rejected: st.Rejected, Duplicates: st.Duplicates,
+	}
+	code := http.StatusOK
+	if s.draining.Load() {
+		resp.Status, code = "shutting_down", http.StatusServiceUnavailable
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(code)
+	_ = json.NewEncoder(w).Encode(resp)
+}
+
+// Run serves on ln until ctx is cancelled, then shuts down gracefully:
+//  1. /healthz flips to 503 and new upgrades are refused;
+//  2. the listener closes (upgraded connections are hijacked, so net/http does not wait for them);
+//  3. the hub closes every peer with 1001 and waits, bounded by ShutdownTimeout.
+//
+// It returns nil after a clean shutdown.
+func (s *Server) Run(ctx context.Context, ln net.Listener) error {
+	srv := &http.Server{
+		Handler:           s.Handler(),
+		ReadHeaderTimeout: 5 * time.Second, // slowloris protection
+		MaxHeaderBytes:    16 << 10,
+		IdleTimeout:       60 * time.Second,
+		ErrorLog:          slog.NewLogLogger(s.log.Handler(), slog.LevelWarn),
+		// No WriteTimeout: upgraded connections are long-lived, and the hub applies its
+		// own per-write deadline.
+	}
+	serveErr := make(chan error, 1)
+	go func() { serveErr <- srv.Serve(ln) }()
+
+	select {
+	case err := <-serveErr:
+		return err // the listener failed before any shutdown was requested
+	case <-ctx.Done():
+	}
+
+	s.log.Info("shutting down")
+	s.Drain()
+	shutdownCtx, cancel := context.WithTimeout(context.Background(), s.cfg.ShutdownTimeout)
+	defer cancel()
+	httpErr := srv.Shutdown(shutdownCtx)
+	hubErr := s.hub.Shutdown(shutdownCtx)
+	if err := <-serveErr; err != nil && !errors.Is(err, http.ErrServerClosed) {
+		httpErr = errors.Join(httpErr, err)
+	}
+	return errors.Join(httpErr, hubErr)
+}

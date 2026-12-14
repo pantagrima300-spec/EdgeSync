@@ -21,7 +21,7 @@ type Hub struct {
 
 // New creates a hub. Zero Config fields take their defaults.
 func New(cfg Config) *Hub {
-	return &Hub{cfg: cfg.withDefaults(), rooms: make(map[string]*room)}
+	return &Hub{cfg: cfg.WithDefaults(), rooms: make(map[string]*room)}
 }
 
 // Stats returns a snapshot of the hub's counters.

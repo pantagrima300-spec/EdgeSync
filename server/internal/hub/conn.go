@@ -42,6 +42,11 @@ const (
 )
 
 var (
+	// ErrUnsupportedData may be returned by Conn.Read when the peer sent a message the
+	// protocol does not allow (e.g. a WebSocket text frame). The hub then closes the
+	// connection with 1003 instead of treating it as an ordinary disconnect.
+	ErrUnsupportedData = errors.New("hub: unsupported data frame type")
+
 	ErrShuttingDown = errors.New("hub: shutting down")
 	ErrRoomFull     = errors.New("hub: room is full")
 	ErrTooManyRooms = errors.New("hub: too many rooms")

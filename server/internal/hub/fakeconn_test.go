@@ -20,6 +20,8 @@ type fakeConn struct {
 	out   chan []byte
 	stuck chan struct{} // if non-nil, Read ignores ctx and blocks until closed
 
+	failRead error // if non-nil, Read returns it immediately
+
 	inOnce sync.Once
 
 	mu       sync.Mutex
@@ -40,6 +42,9 @@ func newFakeConn(outBuf int) *fakeConn {
 }
 
 func (c *fakeConn) Read(ctx context.Context) ([]byte, error) {
+	if c.failRead != nil {
+		return nil, c.failRead
+	}
 	if c.stuck != nil {
 		<-c.stuck
 		return nil, io.EOF

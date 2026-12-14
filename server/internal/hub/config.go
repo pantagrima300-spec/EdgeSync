@@ -27,7 +27,9 @@ func DefaultConfig() Config {
 	}
 }
 
-func (c Config) withDefaults() Config {
+// WithDefaults returns c with every zero field replaced by its default, i.e. the
+// effective limits the hub will enforce.
+func (c Config) WithDefaults() Config {
 	d := DefaultConfig()
 	if c.MaxPeersPerRoom <= 0 {
 		c.MaxPeersPerRoom = d.MaxPeersPerRoom

@@ -423,3 +423,23 @@ func TestShutdownTimesOutOnAPeerThatNeverReturns(t *testing.T) {
 	}
 	_ = io.EOF
 }
+
+func TestUnsupportedDataFromConnClosesWith1003(t *testing.T) {
+	h := New(Config{})
+	conn := newFakeConn(16)
+	conn.failRead = ErrUnsupportedData // what the WebSocket adapter returns for a text frame
+	served := make(chan error, 1)
+	go func() { served <- h.Serve(context.Background(), "r", conn) }()
+	select {
+	case err := <-served:
+		var ce *CloseError
+		if !errors.As(err, &ce) || ce.Code != CloseUnsupportedData {
+			t.Fatalf("err = %v, want CloseError 1003", err)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("Serve did not return")
+	}
+	if conn.code != CloseUnsupportedData {
+		t.Fatalf("close code = %d", conn.code)
+	}
+}

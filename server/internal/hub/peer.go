@@ -72,7 +72,10 @@ func (p *peer) readLoop(r *room) {
 	for {
 		msg, err := p.conn.Read(p.ctx)
 		if err != nil {
-			return // disconnect or cancellation: both are normal ends of a connection
+			if errors.Is(err, ErrUnsupportedData) {
+				p.kick(CloseUnsupportedData, "binary frames only")
+			}
+			return // otherwise: disconnect or cancellation, both normal ends of a connection
 		}
 		if len(msg) > p.cfg.MaxFrameBytes {
 			p.kick(CloseMessageTooBig, "frame too large")
