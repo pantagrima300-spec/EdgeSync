@@ -1,5 +1,5 @@
 import react from '@vitejs/plugin-react'
-import { defineConfig } from 'vitest/config'
+import { configDefaults, defineConfig } from 'vitest/config'
 
 // https://vite.dev/config/
 export default defineConfig({
@@ -9,5 +9,7 @@ export default defineConfig({
     // opt in to jsdom per file with `// @vitest-environment jsdom`.
     environment: 'node',
     include: ['src/**/*.test.{ts,tsx}'],
+    // e2e needs the Go toolchain; run it with `npm run test:e2e`.
+    exclude: [...configDefaults.exclude, 'src/e2e/**'],
   },
 })
