@@ -83,10 +83,15 @@ A room with no peers is **evicted, and its in-memory log is lost** (see limitati
 1. **No persistence.** Evicted rooms and restarted relays lose their log. Connected clients repair
    a restarted relay by re-pushing their state (e2e "crash" test); a client that joins an empty,
    evicted room sees nothing (e2e "eviction" test). **[M4]** Postgres log and snapshots.
-2. **A document whose full state exceeds the frame limit cannot sync.** On every (re)connect the
-   client sends its entire state as one `SyncStep2` frame. Over 1 MiB the relay closes it with 1009,
-   the client reconnects, and the loop repeats; each cycle briefly shows `synced` because the
-   relay's own `SyncStep2` arrives first. Characterized by an e2e test. Options for later: raise the
-   limit, cap document size in the app, or have the client send its state in smaller pieces.
+2. **A document whose full state exceeds the frame limit cannot sync, and the client now says so.**
+   On every (re)connect the client sends its entire state as one `SyncStep2` frame. Over 1 MiB the
+   relay closes it with 1009. The client (`crdt/sync.ts`) treats 1009 as terminal: status
+   `blocked`, no reconnect loop, a Retry button, and local data untouched. It also refuses to
+   connect when the encoded state would not fit, and warns from 75% of the limit. The size is
+   configured with `VITE_RELAY_MAX_FRAME_BYTES` and must match the relay's `-max-frame-bytes`.
+   The very first oversize edit can still flash `synced` once, because the relay's own
+   `SyncStep2` arrives before our frame is refused. **[M4]** the lasting fix: the relay stores the
+   state vector of its latest snapshot and sends it in its Step1, so a reconnect pushes only the
+   edits since the snapshot instead of the whole state.
 3. **No authorization or rate limiting.** Loopback bind and the Origin check are the only guards.
 4. **The client's `synced` is not durability.** It only means the exchange with the relay finished.

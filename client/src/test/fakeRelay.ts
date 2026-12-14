@@ -25,12 +25,18 @@ export interface FakeRelay {
   refuseNew: boolean
   /** Accept the socket but never send or answer anything (no SyncStep2 ever). */
   mute: boolean
+  /** Largest accepted frame. Bigger frames get the connection closed with 1009, like the Go relay. */
+  setMaxFrame(bytes: number): void
   dropAll(): void
   stop(): Promise<void>
 }
 
-export async function startFakeRelay(): Promise<FakeRelay> {
-  const wss = new WebSocketServer({ port: 0, host: '127.0.0.1' })
+export async function startFakeRelay(opts: { maxFrameBytes?: number } = {}): Promise<FakeRelay> {
+  const wss = new WebSocketServer({
+    port: 0,
+    host: '127.0.0.1',
+    maxPayload: opts.maxFrameBytes ?? 1 << 20, // `ws` closes with 1009 above this
+  })
   await new Promise<void>((resolve) => wss.once('listening', resolve))
   const port = (wss.address() as AddressInfo).port
 
@@ -64,6 +70,9 @@ export async function startFakeRelay(): Promise<FakeRelay> {
     connections: () => [...rooms.values()].reduce((n, set) => n + set.size, 0),
     accepted: () => acceptedCount,
     doc: roomDoc,
+    setMaxFrame(bytes) {
+      wss.options.maxPayload = bytes // read per new connection
+    },
     dropAll() {
       for (const set of rooms.values()) for (const ws of set) ws.terminate()
     },

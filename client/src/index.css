@@ -38,7 +38,7 @@ button:disabled { cursor: not-allowed; opacity: 0.45; }
 .dot { width: 6px; height: 6px; border-radius: 50%; background: var(--muted); }
 .pill-saved .dot, .pill-online .dot, .pill-sync-synced .dot { background: var(--ok); }
 .pill-unsaved .dot, .pill-hydrating .dot, .pill-sync-connecting .dot, .pill-sync-connected .dot, .pill-sync-idle .dot { background: var(--warn); }
-.pill-error .dot, .pill-memory-only .dot, .pill-offline .dot, .pill-sync-disconnected .dot { background: var(--bad); }
+.pill-error .dot, .pill-memory-only .dot, .pill-offline .dot, .pill-sync-disconnected .dot, .pill-sync-blocked .dot { background: var(--bad); }
 .pill-error, .pill-memory-only { color: var(--bad); border-color: var(--bad); }
 .status-detail { flex-basis: 100%; font-size: 12px; color: var(--bad); }
 
@@ -70,3 +70,6 @@ ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
 .notes-head { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 8px; }
 .notes h2 { font-size: 12px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); }
 .notes textarea { width: 100%; min-height: 360px; resize: vertical; font: 13px/1.6 ui-monospace, 'SF Mono', Menlo, Consolas, monospace; color: inherit; background: transparent; border: 0; outline: 0; }
+
+.btn-small { font: inherit; font-size: 0.8rem; padding: 0.15rem 0.6rem; border-radius: 999px; border: 1px solid var(--accent); background: transparent; color: inherit; cursor: pointer; }
+.btn-small:hover { background: color-mix(in srgb, var(--accent) 15%, transparent); }

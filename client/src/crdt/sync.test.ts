@@ -140,3 +140,72 @@ describe('openSync', () => {
     await waitFor(() => ['connecting', 'disconnected'].includes(status(a)), 'retrying')
   })
 })
+
+describe('size limit', () => {
+  it('does not connect at all when the whole state cannot fit in one frame', async () => {
+    const room = uniqueRoom()
+    const ws = openWorkspaceDoc(room)
+    await ws.whenHydrated
+    ws.notes.insert(0, 'x'.repeat(3000))
+    const c = client(room, { maxFrameBytes: 1000 }, ws)
+    await waitFor(() => status(c) === 'blocked', 'blocked')
+    expect(c.sync.getState().detail).toMatch(/too large to sync/)
+    await new Promise((r) => setTimeout(r, 300))
+    expect(relay.accepted()).toBe(0)
+    expect(ws.notes.toString()).toHaveLength(3000) // local data untouched
+  })
+
+  it('a refusal for size (close 1009) is terminal: no reconnect loop', async () => {
+    relay.setMaxFrame(4000) // the relay is stricter than the client believes (client limit 1 MiB)
+    const a = client(uniqueRoom())
+    await waitFor(() => status(a) === 'synced', 'synced')
+    expect(relay.accepted()).toBe(1)
+
+    a.ws.notes.insert(0, 'y'.repeat(20_000)) // one live update over the relay's limit
+    await waitFor(() => status(a) === 'blocked', 'blocked after 1009')
+    expect(a.sync.getState().detail).toMatch(/too large to sync/)
+    await new Promise((r) => setTimeout(r, 800)) // several backoff periods
+    expect(relay.accepted()).toBe(1)
+    expect(status(a)).toBe('blocked')
+  })
+
+  it('retry() leaves the blocked state and syncs once the relay accepts the size', async () => {
+    relay.setMaxFrame(4000)
+    const room = uniqueRoom()
+    const a = client(room)
+    const b = client(room)
+    await waitFor(() => status(a) === 'synced' && status(b) === 'synced', 'both synced')
+    a.ws.notes.insert(0, 'z'.repeat(20_000))
+    await waitFor(() => status(a) === 'blocked', 'blocked')
+    expect(b.ws.notes.length).toBe(0)
+
+    relay.setMaxFrame(1 << 20)
+    a.sync.retry()
+    await waitFor(() => status(a) === 'synced', 'synced again')
+    await waitFor(() => b.ws.notes.length === 20_000, 'B receives the data')
+  })
+
+  it('retry() stays blocked if the state still does not fit', async () => {
+    const room = uniqueRoom()
+    const ws = openWorkspaceDoc(room)
+    await ws.whenHydrated
+    ws.notes.insert(0, 'x'.repeat(3000))
+    const c = client(room, { maxFrameBytes: 1000 }, ws)
+    await waitFor(() => status(c) === 'blocked', 'blocked')
+    c.sync.retry()
+    expect(status(c)).toBe('blocked')
+    expect(relay.accepted()).toBe(0)
+  })
+
+  it('reports the size ratio so the UI can warn before the limit', async () => {
+    const room = uniqueRoom()
+    const ws = openWorkspaceDoc(room)
+    await ws.whenHydrated
+    const c = client(room, { maxFrameBytes: 10_000 }, ws)
+    await waitFor(() => status(c) === 'synced', 'synced')
+    expect(c.sync.getState().sizeRatio).toBeLessThan(0.1)
+    ws.notes.insert(0, 'w'.repeat(8000))
+    await waitFor(() => c.sync.getState().sizeRatio >= 0.75, 'ratio >= 0.75', 3000)
+    expect(status(c)).toBe('synced') // a warning, not a block
+  })
+})

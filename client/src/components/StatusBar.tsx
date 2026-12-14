@@ -2,7 +2,8 @@ import type { StorageStatus, WorkspaceDoc } from '../crdt/doc.ts'
 import { useOnlineStatus } from '../store/useOnlineStatus.ts'
 import { useStorageState } from '../store/useWorkspace.ts'
 import { useSyncState } from '../store/useSyncState.ts'
-import type { SyncStatus } from '../crdt/sync.ts'
+import { SIZE_WARN_RATIO, type SyncStatus } from '../crdt/sync.ts'
+import { getSync } from '../crdt/registry.ts'
 
 const SYNC_LABEL: Record<SyncStatus, string> = {
   idle: 'Sync: starting…',
@@ -10,6 +11,7 @@ const SYNC_LABEL: Record<SyncStatus, string> = {
   connected: 'Sync: connected, waiting for relay',
   synced: 'Sync: in step with relay',
   disconnected: 'Sync: relay unreachable, retrying',
+  blocked: 'Sync: stopped, workspace too large',
   disabled: 'Sync: off (local only)',
 }
 
@@ -53,6 +55,20 @@ export function StatusBar({ handle, workspaceId }: { handle: WorkspaceDoc | null
         {SYNC_LABEL[sync.status]}
         {sync.status === "synced" && sync.peers > 0 ? ` · ${sync.peers} other${sync.peers === 1 ? "" : "s"} here` : ""}
       </span>
+      {sync.status === 'blocked' && (
+        <>
+          <span className="status-detail">{sync.detail}</span>
+          <button type="button" className="btn-small" onClick={() => getSync(workspaceId)?.retry()}>
+            Retry sync
+          </button>
+        </>
+      )}
+      {sync.status !== 'blocked' && sync.sizeRatio >= SIZE_WARN_RATIO && (
+        <span className="pill pill-sync-connecting" title="Past the relay's frame limit, this workspace stops syncing (it stays safe on this device).">
+          <span className="dot" aria-hidden="true" />
+          Workspace is {Math.round(sync.sizeRatio * 100)}% of the sync size limit
+        </span>
+      )}
       {problem && storage.detail && <span className="status-detail">{storage.detail}</span>}
     </div>
   )

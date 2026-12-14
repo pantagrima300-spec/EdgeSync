@@ -9,6 +9,7 @@
 //     and every change must take the same path (tab -> relay -> tab) while we are testing.
 //   * Presence only (awareness). Awareness state lives outside the Y.Doc; it is never persisted.
 import { WebsocketProvider } from 'y-websocket'
+import * as Y from 'yjs'
 import type { WorkspaceDoc } from './doc.ts'
 
 /**
@@ -17,17 +18,20 @@ import type { WorkspaceDoc } from './doc.ts'
  *  connected    - socket open, but the relay has NOT finished syncing with us yet
  *  synced       - we received the relay's SyncStep2: both sides exchanged what they had
  *  disconnected - no socket; the provider is retrying with exponential backoff
+ *  blocked      - the workspace is too large for the relay's frame limit; NOT retried automatically
  *  disabled     - sync is switched off (no URL configured) or the handle was destroyed
  *
  * "synced" means ONLY that the exchange with the relay completed. Until M4 the relay keeps
  * its log in memory, so it never means "durably stored on a server".
  */
-export type SyncStatus = 'idle' | 'connecting' | 'connected' | 'synced' | 'disconnected' | 'disabled'
+export type SyncStatus = 'idle' | 'connecting' | 'connected' | 'synced' | 'disconnected' | 'blocked' | 'disabled'
 
 export interface SyncState {
   readonly status: SyncStatus
   /** Other clients present in the room (awareness states minus our own). */
   readonly peers: number
+  /** Encoded document size as a fraction of the relay's frame limit (0..1+), rounded to 0.01. */
+  readonly sizeRatio: number
   /** Set when something looks wrong, e.g. connected but no SyncStep2 for a long time. */
   readonly detail?: string
 }
@@ -45,6 +49,9 @@ export interface SyncOptions {
   maxBackoffMs?: number
   /** How long "connected" may last without SyncStep2 before we say so. Default 10000 ms. */
   syncStallMs?: number
+  /** The relay's max frame size. A full-state SyncStep2 larger than this is refused (close 1009).
+   *  Default: VITE_RELAY_MAX_FRAME_BYTES or 1 MiB, matching the relay's default. */
+  maxFrameBytes?: number
   /** Inject a WebSocket implementation (tests). Defaults to the global one. */
   WebSocketImpl?: typeof WebSocket
 }
@@ -53,11 +60,26 @@ export interface SyncHandle {
   getState(): SyncState
   /** Compatible with useSyncExternalStore. Returns an unsubscribe function. */
   subscribe(listener: () => void): () => void
+  /** Leave the `blocked` state and try again (e.g. after the relay limit was raised). */
+  retry(): void
   /** Idempotent. Closes the socket, removes our presence and listeners. */
   destroy(): void
 }
 
 export const DEFAULT_RELAY_URL = 'ws://127.0.0.1:8080/ws'
+export const DEFAULT_MAX_FRAME_BYTES = 1 << 20
+/** Bytes of framing around an update inside a sync frame: type, sub-type, length varint (<= 5). */
+const FRAME_OVERHEAD = 16
+/** Show a warning in the UI from this fraction of the limit. */
+export const SIZE_WARN_RATIO = 0.75
+
+function maxFrameBytesFromEnv(): number {
+  const raw = Number(import.meta.env?.VITE_RELAY_MAX_FRAME_BYTES)
+  return Number.isFinite(raw) && raw > 0 ? raw : DEFAULT_MAX_FRAME_BYTES
+}
+
+/** WebSocket close code the relay uses for an over-sized frame. */
+const CLOSE_MESSAGE_TOO_BIG = 1009
 
 /** Relay URL from the Vite env (VITE_RELAY_URL), else the local default. Empty string disables. */
 export function relayUrlFromEnv(): string | null {
@@ -73,6 +95,7 @@ export function openSync(handle: WorkspaceDoc, options: SyncOptions = {}): SyncH
     user = { name: 'Anonymous', color: randomColor() },
     maxBackoffMs = 5000,
     syncStallMs = 10_000,
+    maxFrameBytes = maxFrameBytesFromEnv(),
     WebSocketImpl,
   } = options
 
@@ -84,10 +107,16 @@ export function openSync(handle: WorkspaceDoc, options: SyncOptions = {}): SyncH
 
   // No provider at all when disabled: no socket, no timers, no awareness.
   if (url === null) {
-    const state: SyncState = { status: 'disabled', peers: 0, detail: 'No relay URL configured' }
+    const state: SyncState = {
+      status: 'disabled',
+      peers: 0,
+      sizeRatio: 0,
+      detail: 'No relay URL configured',
+    }
     return {
       getState: () => state,
       subscribe: () => () => {},
+      retry() {},
       destroy() {},
     }
   }
@@ -96,29 +125,53 @@ export function openSync(handle: WorkspaceDoc, options: SyncOptions = {}): SyncH
     connect: false,
     disableBc: true,
     maxBackoffTime: maxBackoffMs,
+    // A refusal for size is permanent until the document or the limit changes: reconnecting
+    // would resend the same oversize state forever. Everything else keeps y-websocket's default
+    // (4400-4499 are permanent, the rest retry with backoff).
+    shouldReconnect: (event) =>
+      event.code !== CLOSE_MESSAGE_TOO_BIG && !(event.code >= 4400 && event.code <= 4499),
     ...(WebSocketImpl ? { WebSocketPolyfill: WebSocketImpl } : {}),
   })
   provider.awareness.setLocalStateField('user', user)
+
+  let blockedDetail: string | null = null
+  const tooLargeDetail = (bytes: number) =>
+    `This workspace is too large to sync (${Math.round(bytes / 1024)} KiB; relay limit ` +
+    `${Math.round(maxFrameBytes / 1024)} KiB). Your data is safe on this device.`
+  // Size of the whole state as one frame: what a (re)connect has to send in a single SyncStep2.
+  const stateBytes = () => Y.encodeStateAsUpdate(handle.doc).length
+  const exceedsLimit = (bytes: number) => bytes + FRAME_OVERHEAD > maxFrameBytes
 
   const peerCount = () => Math.max(0, provider.awareness.getStates().size - 1)
 
   const computeStatus = (): SyncStatus => {
     if (destroyed) return 'disabled'
     if (!started) return 'idle'
+    if (blockedDetail !== null) return 'blocked'
     if (provider.wsconnected) return provider.synced ? 'synced' : 'connected'
     return provider.wsconnecting ? 'connecting' : 'disconnected'
   }
 
-  let state: SyncState = { status: 'idle', peers: 0 }
+  let sizeRatio = 0
+  let state: SyncState = { status: 'idle', peers: 0, sizeRatio: 0 }
   const refresh = () => {
     const status = computeStatus()
     const peers = status === 'synced' ? peerCount() : 0
     const detail =
-      status === 'connected' && stalled
-        ? 'Connected, but the relay has not completed sync yet'
-        : undefined
-    if (status === state.status && peers === state.peers && detail === state.detail) return
-    state = { status, peers, detail }
+      status === 'blocked'
+        ? (blockedDetail ?? undefined)
+        : status === 'connected' && stalled
+          ? 'Connected, but the relay has not completed sync yet'
+          : undefined
+    if (
+      status === state.status &&
+      peers === state.peers &&
+      detail === state.detail &&
+      sizeRatio === state.sizeRatio
+    ) {
+      return
+    }
+    state = { status, peers, sizeRatio, detail }
     for (const listener of [...listeners]) listener()
   }
 
@@ -137,12 +190,49 @@ export function openSync(handle: WorkspaceDoc, options: SyncOptions = {}): SyncH
     refresh()
   }
   provider.on('status', onProviderChange)
+  // Terminal close (see shouldReconnect above): the relay refused our state as too large.
+  provider.on('closed', (info: { code: number }) => {
+    if (info.code === CLOSE_MESSAGE_TOO_BIG) {
+      blockedDetail = tooLargeDetail(stateBytes())
+      onProviderChange()
+    }
+  })
   provider.on('sync', onProviderChange)
   provider.awareness.on('change', refresh)
 
+  // Encoding the whole state is O(document size), so do it at most once per second.
+  let sizeTimer: ReturnType<typeof setTimeout> | undefined
+  const updateSize = () => {
+    sizeRatio = Math.round((stateBytes() / maxFrameBytes) * 100) / 100
+    refresh()
+  }
+  const onDocUpdate = () => {
+    if (sizeTimer === undefined) {
+      sizeTimer = setTimeout(() => {
+        sizeTimer = undefined
+        if (!destroyed) updateSize()
+      }, 1000)
+    }
+  }
+  handle.doc.on('update', onDocUpdate)
+
+  // Connect unless the whole state cannot fit in one frame: connecting would only fail.
+  const connectIfFits = () => {
+    const bytes = stateBytes()
+    sizeRatio = Math.round((bytes / maxFrameBytes) * 100) / 100
+    if (exceedsLimit(bytes)) {
+      blockedDetail = tooLargeDetail(bytes)
+      refresh()
+      return
+    }
+    blockedDetail = null
+    provider.connect()
+    refresh()
+  }
+
   // The browser told us the network is back: do not wait out the backoff timer.
   const onOnline = () => {
-    if (!destroyed && started && !provider.wsconnected) provider.connect()
+    if (!destroyed && started && blockedDetail === null && !provider.wsconnected) provider.connect()
   }
   globalThis.addEventListener?.('online', onOnline)
 
@@ -151,8 +241,7 @@ export function openSync(handle: WorkspaceDoc, options: SyncOptions = {}): SyncH
   void handle.whenHydrated.then(() => {
     if (destroyed) return
     started = true
-    provider.connect()
-    refresh()
+    connectIfFits()
   })
 
   return {
@@ -161,14 +250,20 @@ export function openSync(handle: WorkspaceDoc, options: SyncOptions = {}): SyncH
       listeners.add(listener)
       return () => listeners.delete(listener)
     },
+    retry() {
+      if (destroyed || !started || blockedDetail === null) return
+      connectIfFits()
+    },
     destroy() {
       if (destroyed) return
       destroyed = true
       clearTimeout(stallTimer)
+      clearTimeout(sizeTimer)
+      handle.doc.off('update', onDocUpdate)
       globalThis.removeEventListener?.('online', onOnline)
       provider.awareness.off('change', refresh)
       provider.destroy() // closes the socket, clears intervals, removes doc listeners
-      state = { status: 'disabled', peers: 0 }
+      state = { status: 'disabled', peers: 0, sizeRatio }
       for (const listener of [...listeners]) listener()
       listeners.clear()
     },

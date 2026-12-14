@@ -210,7 +210,7 @@ describe('real relay + real y-websocket clients', () => {
     )
     await expectCleanRelay(r)
   })
-  it('size limit: 500 KB edits flow; a document whose state exceeds the frame limit cannot sync (KNOWN LIMITATION)', async () => {
+  it('size limit: 500 KB edits flow; an oversize edit blocks that client cleanly, without a reconnect loop', async () => {
     const r = await relay() // default MaxFrameBytes = 1 MiB
     const a = client(r.url, 'big')
     const b = client(r.url, 'big')
@@ -219,19 +219,36 @@ describe('real relay + real y-websocket clients', () => {
     a.ws.notes.insert(0, 'x'.repeat(500_000))
     await waitFor(() => b.ws.notes.length === 500_000, '500 KB reaches B')
 
-    // Characterization, not a desired behaviour. After this edit A's full state is ~1.8 MB, and
-    // y-websocket's reconnect sends the WHOLE state as one SyncStep2 frame. The relay closes any
-    // connection that sends a frame over its limit (1009), so A reconnects in a loop and its data
-    // never arrives. Each loop also briefly reports 'synced' (the relay's Step2 arrives before
-    // our oversize frame is refused). Update this test when the limitation is fixed.
+    // One live update over the relay's 1 MiB frame limit: the relay closes A with 1009.
+    // Before the fix A reconnected forever (each reconnect resent the oversize state).
     let connectAttempts = 0
     a.sync.subscribe(() => {
       if (a.sync.getState().status === 'connecting') connectAttempts++
     })
     a.ws.notes.insert(0, 'y'.repeat(1_300_000))
-    await new Promise((res) => setTimeout(res, 3000))
-    expect(b.ws.notes.length).toBe(500_000) // the oversize data never arrived
-    expect(connectAttempts).toBeGreaterThanOrEqual(3) // A is flapping, not stably connected
-    expect((await r.health()).kicks).toBe(0) // the library closed it (1009); the hub did not kick
+    await waitFor(() => a.sync.getState().status === 'blocked', 'A blocked')
+    expect(a.sync.getState().detail).toMatch(/too large to sync/)
+    await new Promise((res) => setTimeout(res, 2000)) // several backoff periods
+    expect(a.sync.getState().status).toBe('blocked')
+    expect(connectAttempts).toBe(0)
+    expect(b.ws.notes.length).toBe(500_000) // the oversize data never reached B
+    expect(a.ws.notes.length).toBe(1_800_000) // and A's local data is intact
+    expect((await r.health()).peers).toBe(1) // only B is still connected
+  })
+
+  it('a workspace already over the limit never opens a socket', async () => {
+    const r = await relay()
+    const room = 'preexisting-big'
+    const ws = openWorkspaceDoc(room, { createPersistence: () => null })
+    await ws.whenHydrated
+    ws.notes.insert(0, 'q'.repeat(1_200_000))
+    const sync = openSync(ws, { url: r.url, maxBackoffMs: 400 })
+    cleanups.push(() => sync.destroy(), () => void ws.destroy())
+    await waitFor(() => sync.getState().status === 'blocked', 'blocked before connecting')
+    await new Promise((res) => setTimeout(res, 500))
+    // A peer that connected and was dropped would already be evicted from /healthz, so look at
+    // the relay's own log: it must never have seen a connection.
+    expect(r.logs()).not.toContain('peer connected')
+    expect((await r.health()).peers).toBe(0)
   })
 })

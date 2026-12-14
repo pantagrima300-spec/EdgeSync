@@ -96,3 +96,7 @@ that succeeds after the timeout merges data but the session stays in `error`.
 - **Lifecycle.** The registry creates the sync with the doc (only when `acquireWorkspace(..., { sync })`
   is given; default is local-only so tests never open sockets) and destroys it before the doc.
 - **Config.** `VITE_RELAY_URL` (default `ws://127.0.0.1:8080/ws`; empty string disables sync).
+- **Size limit.** A (re)connect sends the whole state in one frame, so a state over the relay's
+  frame limit (1 MiB by default) cannot sync. `sync.ts` pre-checks the encoded size, treats close
+  1009 as terminal (`blocked`, manual `retry()`), and reports `sizeRatio` so the status bar warns
+  from 75%. Edits are not blocked: past the limit the workspace keeps working locally.
