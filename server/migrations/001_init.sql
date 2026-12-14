@@ -1,4 +1,4 @@
--- EdgeSync initial schema (draft, M1). Not yet applied to any database.
+-- EdgeSync initial schema (M1 draft, first applied by the M4a migration runner).
 -- Deviations from the blueprint are marked [R] (recommended addition).
 
 create table workspaces (

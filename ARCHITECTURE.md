@@ -40,9 +40,20 @@ deferred; revisit if compaction ratios or trust in clients prove inadequate.
 
 ## Persistence invariants
 1. A snapshot with `last_update_id = N` contains every update with id <= N.
-2. Compaction writes the snapshot and deletes rows <= N in one transaction, under a
-   per-workspace advisory lock.
+2. Compaction writes the snapshot and retires rows <= N in one transaction.
 3. Recovery = snapshot + all rows with id > `last_update_id`. Replays are idempotent.
+4. **Rows of one workspace become visible in id order.** A plain `bigserial` does not give this:
+   transaction A takes id 5, B takes id 6 and commits, a compaction sets the watermark to 6, then A
+   commits row 5 "below" the watermark and it is never loaded again (a silently lost edit).
+   `Append` and `Compact` therefore take the same per-workspace `pg_advisory_xact_lock`
+   (transaction-level, so it also works behind a transaction-mode pooler). Removing the lock from
+   `Append` makes `TestNoUpdateIsLostWhenCompactionRacesAppends` lose acknowledged updates.
+5. Retired rows are soft-deleted (`compacted_at`) and purged after a retention window, so a bad
+   snapshot uploaded by a buggy or malicious client can be recovered from. Readers use the watermark,
+   never `compacted_at`.
+
+The relay cannot verify that a snapshot contains everything up to its watermark (no Yjs engine);
+it only checks that the watermark moves forward and does not point past the newest logged update.
 
 ## Security model [R]
 - Supabase Auth issues the JWT; Go verifies it and checks `workspace_members`.
@@ -56,6 +67,12 @@ measured and recorded in `docs/benchmarks.md` with the test environment.
 ## Status
 | Milestone | State |
 |-----------|-------|
-| M1 repo + docs + schema draft | done (this commit), schema not yet applied |
-| Supabase project, Docker | pending (Docker not installed) |
-| Everything else | pending |
+| M1 repo, docs, schema draft | done |
+| M2 local-first client core | done |
+| M3 relay (protocol, hub, binary), client sync, e2e | done; in-memory only, no auth |
+| M4a Postgres storage layer (migrations, append, load, compact) | done; **not yet used by the hub** |
+| M4b hub persistence, M4c compaction protocol, M4d auth, M4e client sign-in, M4f containers | pending |
+| M5 load test, benchmarks, README | pending |
+
+Database tests run against a throwaway Postgres (see `scripts/dev-db.ps1`); containers are
+verified with Podman, not Docker. No Supabase project exists yet (needed from M4d).
