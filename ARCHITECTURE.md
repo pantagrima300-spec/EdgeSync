@@ -1,0 +1,61 @@
+# EdgeSync Architecture (M1 draft)
+
+Source of truth: *EdgeSync Technical Blueprint & Architecture Report*. Items marked
+**[R]** are additions, **[V]** need validation by implementation or measurement.
+
+## Goals
+- Local-first: every write hits the local `Y.Doc` and IndexedDB before any network call.
+- Deterministic merge of concurrent offline edits via Yjs CRDTs (no LWW).
+- A thin Go relay for rooms, auth and persistence; clients own document semantics.
+
+## Components
+```
+Browser: React UI -> Y.Doc (Y.Map tasks, Y.Text notes) -> y-indexeddb
+            | binary WebSocket frames (docs/protocol.md)
+Go relay:   hub -> room (goroutine + channels) -> peers
+            | storage interface
+Postgres:   workspaces, workspace_members, doc_updates, doc_snapshots
+```
+
+| Path | Responsibility |
+|------|----------------|
+| `client/src/crdt` | Y.Doc setup, providers (IndexedDB, WebSocket) |
+| `client/src/store` | Hooks binding React to Y.Map / Y.Text |
+| `client/src/components` | Kanban, Markdown editor, status UI |
+| `server/internal/protocol` | [R] Frame encode/decode, pure and unit-tested |
+| `server/internal/hub` | Rooms, peers, broadcast, limits |
+| `server/internal/auth` | [R] JWT verification, membership checks |
+| `server/internal/storage` | Snapshot and update-log repository (Postgres) |
+| `server/internal/compactor` | Background snapshot compaction |
+| `loadtest/` | [R] Go load generator for the 500-peer objective |
+
+## Key decision: the relay has no Yjs engine [V]
+Go has no mature Yjs implementation, so the relay stores and forwards raw updates and
+does not compute diffs. See `docs/protocol.md`. Consequence: the blueprint's "server
+computes the minimal diff" and "server-side tombstone compaction" are replaced by
+replay-from-log and **client-assisted compaction**: a client uploads
+`Y.encodeStateAsUpdate(doc)`, and the server atomically stores it as the snapshot and
+deletes log rows up to a watermark. Alternatives (Node sidecar, y-crdt via WASM) are
+deferred; revisit if compaction ratios or trust in clients prove inadequate.
+
+## Persistence invariants
+1. A snapshot with `last_update_id = N` contains every update with id <= N.
+2. Compaction writes the snapshot and deletes rows <= N in one transaction, under a
+   per-workspace advisory lock.
+3. Recovery = snapshot + all rows with id > `last_update_id`. Replays are idempotent.
+
+## Security model [R]
+- Supabase Auth issues the JWT; Go verifies it and checks `workspace_members`.
+- RLS does not protect the relay's server connection; Go enforces access itself.
+- Viewers are read-only at the relay.
+
+## Claims policy
+No performance figure (latency, payload size, peer count) is stated as fact until it is
+measured and recorded in `docs/benchmarks.md` with the test environment.
+
+## Status
+| Milestone | State |
+|-----------|-------|
+| M1 repo + docs + schema draft | done (this commit), schema not yet applied |
+| Supabase project, Docker | pending (Docker not installed) |
+| Everything else | pending |
