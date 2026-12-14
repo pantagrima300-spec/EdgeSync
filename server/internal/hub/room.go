@@ -1,0 +1,256 @@
+package hub
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+
+	"edgesync/server/internal/protocol"
+)
+
+type eventKind int
+
+const (
+	evJoin eventKind = iota
+	evLeave
+	evFrame
+	evShutdown
+)
+
+type event struct {
+	kind  eventKind
+	p     *peer
+	frame protocol.Frame
+	reply chan error    // evJoin: nil error means accepted
+	ack   chan struct{} // evLeave: closed once the peer is removed
+}
+
+// room owns one workspace's live state. All fields below the marker are touched ONLY by
+// the run() goroutine.
+type room struct {
+	id    string
+	hub   *Hub
+	cfg   *Config
+	stats *stats
+
+	events chan event
+	done   chan struct{} // closed when run() returns
+
+	// ---- owned by run() ----
+	peers     map[*peer]struct{}
+	awareness map[*peer][]byte // each peer's most recent awareness frame (wire form)
+	log       [][]byte         // update payloads, append-only
+	logBytes  int
+	seen      map[[sha256.Size]byte]struct{} // exact-duplicate suppression
+	closing   bool
+}
+
+func newRoom(id string, h *Hub) *room {
+	return &room{
+		id:        id,
+		hub:       h,
+		cfg:       &h.cfg,
+		stats:     &h.stats,
+		events:    make(chan event, 64),
+		done:      make(chan struct{}),
+		peers:     make(map[*peer]struct{}),
+		awareness: make(map[*peer][]byte),
+		seen:      make(map[[sha256.Size]byte]struct{}),
+	}
+}
+
+// ---- called from other goroutines -------------------------------------------------
+
+// join asks the room to admit p. retry == true means the room had already shut down and
+// the caller should look the room up again.
+func (r *room) join(p *peer) (retry bool, err error) {
+	reply := make(chan error, 1)
+	select {
+	case r.events <- event{kind: evJoin, p: p, reply: reply}:
+	case <-r.done:
+		return true, nil
+	case <-p.ctx.Done():
+		return false, context.Cause(p.ctx)
+	}
+	select {
+	case err := <-reply:
+		return false, err
+	case <-r.done:
+		return true, nil
+	}
+}
+
+// deliver hands a parsed frame to the room. It returns false when the peer should stop
+// reading (peer cancelled or room gone). The select is what makes backpressure safe: a
+// busy room slows readers down but can never deadlock them.
+func (r *room) deliver(p *peer, f protocol.Frame) bool {
+	select {
+	case r.events <- event{kind: evFrame, p: p, frame: f}:
+		return true
+	case <-p.ctx.Done():
+		return false
+	case <-r.done:
+		return false
+	}
+}
+
+// leave removes p and waits until the room has processed it (after which the room never
+// touches p again).
+func (r *room) leave(p *peer) {
+	ack := make(chan struct{})
+	select {
+	case r.events <- event{kind: evLeave, p: p, ack: ack}:
+		select {
+		case <-ack:
+		case <-r.done:
+		}
+	case <-r.done:
+	}
+}
+
+func (r *room) shutdown() {
+	select {
+	case r.events <- event{kind: evShutdown}:
+	case <-r.done:
+	}
+}
+
+// ---- the room goroutine ----------------------------------------------------------
+
+func (r *room) run() {
+	defer r.hub.roomsWG.Done()
+	defer close(r.done)
+	for ev := range r.events {
+		switch ev.kind {
+		case evJoin:
+			r.handleJoin(ev)
+		case evFrame:
+			r.handleFrame(ev.p, ev.frame)
+		case evShutdown:
+			r.closing = true
+			for p := range r.peers {
+				p.kick(CloseGoingAway, "server shutting down")
+			}
+		case evLeave:
+			if _, ok := r.peers[ev.p]; ok {
+				delete(r.peers, ev.p)
+				delete(r.awareness, ev.p)
+				r.stats.peers.Add(-1)
+				close(ev.p.send) // we are the only sender, so this cannot race a send
+			}
+			close(ev.ack)
+			if len(r.peers) == 0 {
+				// Unregister, then exit. Anyone who already holds a pointer to this room
+				// notices via r.done and looks the room up again.
+				r.hub.evict(r)
+				return
+			}
+		}
+	}
+}
+
+func (r *room) handleJoin(ev event) {
+	switch {
+	case r.closing:
+		ev.reply <- ErrShuttingDown
+	case len(r.peers) >= r.cfg.MaxPeersPerRoom:
+		r.stats.rejected.Add(1)
+		ev.reply <- ErrRoomFull
+	default:
+		n := len(r.log)
+		snap := initialState{log: r.log[:n:n]} // capped: later appends cannot alias it
+		for other, a := range r.awareness {
+			if other != ev.p {
+				snap.awareness = append(snap.awareness, a)
+			}
+		}
+		ev.p.initial = snap
+		// Registration and the log snapshot happen in the same step of this goroutine, so
+		// no update can fall between "what the joiner was replayed" and "what it is sent live".
+		r.peers[ev.p] = struct{}{}
+		r.stats.peers.Add(1)
+		ev.reply <- nil
+	}
+}
+
+func (r *room) handleFrame(from *peer, f protocol.Frame) {
+	if _, ok := r.peers[from]; !ok || from.dead.Load() {
+		return // frame from a peer that already left or was kicked
+	}
+	switch f.Type {
+	case protocol.TypeSync:
+		switch f.Sync {
+		case protocol.SyncStep1:
+			// The join preamble already gave this client everything we hold, over an
+			// ordered stream, and a relay cannot compute a diff anyway.
+			r.stats.ignored.Add(1)
+		case protocol.SyncStep2, protocol.SyncUpdate:
+			r.handleUpdate(from, f.Payload)
+		}
+	case protocol.TypeAwareness:
+		wire := protocol.NewAwareness(f.Payload).Encode()
+		r.awareness[from] = wire
+		r.broadcast(from, wire)
+	case protocol.TypeQueryAwareness:
+		for other, a := range r.awareness {
+			if other != from {
+				r.enqueue(from, a)
+			}
+		}
+	default: // TypeAuth: clients do not send these
+		r.stats.ignored.Add(1)
+	}
+}
+
+func (r *room) handleUpdate(from *peer, payload []byte) {
+	if len(payload) == 0 {
+		// Not a valid Yjs update; forwarding it could make other clients throw.
+		from.kick(CloseUnsupportedData, "empty update")
+		return
+	}
+	if bytes.Equal(payload, protocol.EmptyUpdate) {
+		return // legal but a no-op
+	}
+	sum := sha256.Sum256(payload)
+	if _, dup := r.seen[sum]; dup {
+		r.stats.duplicates.Add(1)
+		return // Yjs updates are idempotent, so dropping an exact repeat is lossless
+	}
+	if r.logBytes+len(payload) > r.cfg.MaxLogBytes {
+		// Broadcasting without logging would leave newcomers with a different document
+		// than existing peers. Refuse instead; the sender keeps its edits in IndexedDB.
+		r.stats.kicks.Add(1)
+		from.kick(CloseTryAgainLater, "room update log is full")
+		return
+	}
+	r.seen[sum] = struct{}{}
+	r.log = append(r.log, payload)
+	r.logBytes += len(payload)
+	// Always forwarded as Update, even if it arrived as SyncStep2: y-websocket flips
+	// `synced` on any Step2, and another peer's Step2 must not do that to a newcomer.
+	r.broadcast(from, protocol.NewSync(protocol.SyncUpdate, payload).Encode())
+}
+
+// broadcast queues wire for every peer except from. The slice is built once and shared
+// read-only by all recipients.
+func (r *room) broadcast(from *peer, wire []byte) {
+	for p := range r.peers {
+		if p != from {
+			r.enqueue(p, wire)
+		}
+	}
+}
+
+// enqueue NEVER blocks: a full buffer means the peer is not keeping up, and one slow
+// client must not stall the room (and through it, everyone else).
+func (r *room) enqueue(p *peer, wire []byte) {
+	if p.dead.Load() {
+		return
+	}
+	select {
+	case p.send <- wire:
+	default:
+		r.stats.kicks.Add(1)
+		p.kick(CloseTryAgainLater, "client too slow")
+	}
+}

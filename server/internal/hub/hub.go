@@ -1,0 +1,158 @@
+package hub
+
+import (
+	"context"
+	"errors"
+	"sync"
+)
+
+// Hub routes connections to per-workspace rooms.
+type Hub struct {
+	cfg   Config
+	stats stats
+
+	mu      sync.Mutex // guards rooms and closing; never held while waiting on a room
+	rooms   map[string]*room
+	closing bool
+
+	serving sync.WaitGroup // one count per active Serve call
+	roomsWG sync.WaitGroup // one count per running room goroutine
+}
+
+// New creates a hub. Zero Config fields take their defaults.
+func New(cfg Config) *Hub {
+	return &Hub{cfg: cfg.withDefaults(), rooms: make(map[string]*room)}
+}
+
+// Stats returns a snapshot of the hub's counters.
+func (h *Hub) Stats() StatsSnapshot { return h.stats.snapshot() }
+
+// Serve runs one connection to completion and then closes it. It blocks until the peer
+// has disconnected (or been disconnected) and BOTH of its goroutines have exited, so
+// callers can rely on "Serve returned => nothing of this connection is still running".
+//
+// The returned error is non-nil only when the hub ended the connection (join refused, or
+// a policy kick such as a slow consumer); an ordinary client disconnect returns nil.
+func (h *Hub) Serve(ctx context.Context, workspaceID string, conn Conn) error {
+	h.mu.Lock()
+	if h.closing {
+		h.mu.Unlock()
+		_ = conn.Close(CloseGoingAway, "server shutting down")
+		return ErrShuttingDown
+	}
+	h.serving.Add(1) // under mu, so Shutdown cannot Wait between the check and the Add
+	h.mu.Unlock()
+	defer h.serving.Done()
+
+	p := newPeer(ctx, conn, &h.cfg, &h.stats)
+	defer p.cancel(nil)
+
+	r, err := h.join(workspaceID, p)
+	if err != nil {
+		code, reason := CloseTryAgainLater, err.Error()
+		if errors.Is(err, ErrShuttingDown) {
+			code = CloseGoingAway
+		}
+		_ = conn.Close(code, reason)
+		return err
+	}
+
+	writerDone := make(chan struct{})
+	go func() {
+		defer close(writerDone)
+		p.writeLoop()
+	}()
+
+	p.readLoop(r) // returns on disconnect, kick or protocol violation
+	r.leave(p)    // after this the room never touches p again
+	p.cancel(nil) // unblocks a writer stuck in a socket write; the first cause wins
+	<-writerDone  // no goroutine of this connection outlives Serve
+	code, reason := p.closeInfo()
+	_ = conn.Close(code, reason)
+
+	var ce *CloseError
+	if errors.As(context.Cause(p.ctx), &ce) {
+		return ce
+	}
+	return nil
+}
+
+// join finds or creates the room and asks it to admit p, retrying if the room closed
+// between lookup and admission (last peer left at the same moment).
+func (h *Hub) join(id string, p *peer) (*room, error) {
+	for {
+		r, err := h.getOrCreate(id)
+		if err != nil {
+			return nil, err
+		}
+		retry, err := r.join(p)
+		if retry {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		return r, nil
+	}
+}
+
+func (h *Hub) getOrCreate(id string) (*room, error) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.closing {
+		return nil, ErrShuttingDown
+	}
+	if r, ok := h.rooms[id]; ok {
+		return r, nil
+	}
+	if len(h.rooms) >= h.cfg.MaxRooms {
+		h.stats.rejected.Add(1)
+		return nil, ErrTooManyRooms
+	}
+	r := newRoom(id, h)
+	h.rooms[id] = r
+	h.stats.rooms.Add(1)
+	h.roomsWG.Add(1) // under mu, same reasoning as serving.Add
+	go r.run()
+	return r, nil
+}
+
+// evict is called by a room goroutine as it exits.
+func (h *Hub) evict(r *room) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.rooms[r.id] == r {
+		delete(h.rooms, r.id)
+		h.stats.rooms.Add(-1)
+	}
+}
+
+// Shutdown stops accepting connections, closes every peer with 1001 (going away) and waits
+// for all connections and rooms to finish, or for ctx to expire. On expiry it returns
+// ctx.Err(); goroutines of peers that never respond are left to finish on their own.
+func (h *Hub) Shutdown(ctx context.Context) error {
+	h.mu.Lock()
+	h.closing = true
+	rooms := make([]*room, 0, len(h.rooms))
+	for _, r := range h.rooms {
+		rooms = append(rooms, r)
+	}
+	h.mu.Unlock()
+
+	for _, r := range rooms {
+		r.shutdown()
+	}
+
+	done := make(chan struct{})
+	go func() {
+		h.serving.Wait()
+		h.roomsWG.Wait()
+		close(done)
+	}()
+	select {
+	case <-done:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
