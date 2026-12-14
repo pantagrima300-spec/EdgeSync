@@ -1,6 +1,17 @@
 import type { StorageStatus, WorkspaceDoc } from '../crdt/doc.ts'
 import { useOnlineStatus } from '../store/useOnlineStatus.ts'
 import { useStorageState } from '../store/useWorkspace.ts'
+import { useSyncState } from '../store/useSyncState.ts'
+import type { SyncStatus } from '../crdt/sync.ts'
+
+const SYNC_LABEL: Record<SyncStatus, string> = {
+  idle: 'Sync: starting…',
+  connecting: 'Sync: connecting…',
+  connected: 'Sync: connected, waiting for relay',
+  synced: 'Sync: in step with relay',
+  disconnected: 'Sync: relay unreachable, retrying',
+  disabled: 'Sync: off (local only)',
+}
 
 const STORAGE_LABEL: Record<StorageStatus, string> = {
   hydrating: 'Loading local data…',
@@ -11,7 +22,8 @@ const STORAGE_LABEL: Record<StorageStatus, string> = {
 }
 
 /** The "saved" label is only ever shown when doc.ts has verified the write (see CRDT_DESIGN.md). */
-export function StatusBar({ handle }: { handle: WorkspaceDoc | null }) {
+export function StatusBar({ handle, workspaceId }: { handle: WorkspaceDoc | null; workspaceId: string }) {
+  const sync = useSyncState(workspaceId, handle !== null)
   const storage = useStorageState(handle)
   const online = useOnlineStatus()
   const problem = storage.status === 'error' || storage.status === 'memory-only'
@@ -31,8 +43,15 @@ export function StatusBar({ handle }: { handle: WorkspaceDoc | null }) {
         <span className="dot" aria-hidden="true" />
         {online ? 'Online' : 'Offline: working locally'}
       </span>
-      <span className="pill pill-muted" title="Real-time sync arrives in milestone 3">
-        Sync: not connected
+      <span
+        className={`pill pill-sync-${sync.status}`}
+        role="status"
+        aria-live="polite"
+        title={sync.detail ?? "Synced = the relay completed its exchange with this tab. Nothing is stored on a server until milestone 4."}
+      >
+        <span className="dot" aria-hidden="true" />
+        {SYNC_LABEL[sync.status]}
+        {sync.status === "synced" && sync.peers > 0 ? ` · ${sync.peers} other${sync.peers === 1 ? "" : "s"} here` : ""}
       </span>
       {problem && storage.detail && <span className="status-detail">{storage.detail}</span>}
     </div>

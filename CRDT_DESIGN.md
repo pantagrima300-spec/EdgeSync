@@ -74,3 +74,25 @@ that succeeds after the timeout merges data but the session stays in `error`.
 - Awareness (presence/cursors) is separate from the doc and is never persisted.
 - `NoteEditor` already restores the caret via Yjs relative positions, which is what remote
   edits need; it is only tested with simulated remote updates so far.
+
+## Network sync (M3d): `crdt/sync.ts`
+
+`doc.ts` still knows nothing about the network. `openSync(handle)` attaches a stock
+`y-websocket` `WebsocketProvider` to `handle.doc` from outside.
+
+- **Hydrate first.** The provider is created with `connect: false` and `connect()` is called only
+  after `handle.whenHydrated` resolves. If storage failed we still connect (editing and syncing
+  work; the storage pill reports the durability problem separately).
+- **`disableBc: true`.** No BroadcastChannel between tabs: every change must travel tab -> relay -> tab,
+  so relay bugs cannot hide behind a browser shortcut.
+- **What "synced" means.** `synced` = we received the relay's SyncStep2 on the current connection.
+  It does NOT mean the data is stored on a server (the relay's log is in memory until M4).
+  `connected` = socket open but no SyncStep2 yet; after `syncStallMs` (10 s) a detail message says so.
+- **Offline edits.** y-websocket does not push local state on connect by itself; the relay's own
+  SyncStep1 (part of its join preamble) triggers the client's SyncStep2 carrying offline edits.
+  Tests cover this against a fake relay that behaves the same way; M3e re-checks with the Go relay.
+- **Presence.** Awareness carries `{ name, color }` only. It is not part of the Y.Doc and is never persisted.
+  Peer count is shown only while `synced`.
+- **Lifecycle.** The registry creates the sync with the doc (only when `acquireWorkspace(..., { sync })`
+  is given; default is local-only so tests never open sockets) and destroys it before the doc.
+- **Config.** `VITE_RELAY_URL` (default `ws://127.0.0.1:8080/ws`; empty string disables sync).

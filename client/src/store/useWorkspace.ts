@@ -15,7 +15,7 @@ const HYDRATING: StorageState = { status: 'hydrating' }
 export function useWorkspace(workspaceId: string): WorkspaceDoc | null {
   const [handle, setHandle] = useState<WorkspaceDoc | null>(null)
   useEffect(() => {
-    setHandle(acquireWorkspace(workspaceId))
+    setHandle(acquireWorkspace(workspaceId, { sync: {} }))
     return () => {
       releaseWorkspace(workspaceId)
       setHandle(null)

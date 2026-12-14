@@ -14,7 +14,7 @@ export default function App() {
     <div className="app">
       <header className="topbar">
         <h1>EdgeSync</h1>
-        <StatusBar handle={handle} />
+        <StatusBar handle={handle} workspaceId={DEFAULT_WORKSPACE_ID} />
       </header>
       {handle && hydrated ? (
         <main className="workspace">

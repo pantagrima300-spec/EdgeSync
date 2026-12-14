@@ -36,9 +36,9 @@ button:disabled { cursor: not-allowed; opacity: 0.45; }
 .status-bar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 .pill { display: inline-flex; align-items: center; gap: 6px; padding: 2px 10px; border: 1px solid var(--border); border-radius: 999px; background: var(--surface); font-size: 12px; color: var(--muted); }
 .dot { width: 6px; height: 6px; border-radius: 50%; background: var(--muted); }
-.pill-saved .dot, .pill-online .dot { background: var(--ok); }
-.pill-unsaved .dot, .pill-hydrating .dot { background: var(--warn); }
-.pill-error .dot, .pill-memory-only .dot, .pill-offline .dot { background: var(--bad); }
+.pill-saved .dot, .pill-online .dot, .pill-sync-synced .dot { background: var(--ok); }
+.pill-unsaved .dot, .pill-hydrating .dot, .pill-sync-connecting .dot, .pill-sync-connected .dot, .pill-sync-idle .dot { background: var(--warn); }
+.pill-error .dot, .pill-memory-only .dot, .pill-offline .dot, .pill-sync-disconnected .dot { background: var(--bad); }
 .pill-error, .pill-memory-only { color: var(--bad); border-color: var(--bad); }
 .status-detail { flex-basis: 100%; font-size: 12px; color: var(--bad); }
 
