@@ -24,6 +24,35 @@ func New(cfg Config) *Hub {
 	return &Hub{cfg: cfg.WithDefaults(), rooms: make(map[string]*room)}
 }
 
+// PersistenceEnabled reports whether rooms are backed by a Store.
+func (h *Hub) PersistenceEnabled() bool { return h.cfg.Store != nil }
+
+// Preflight is the cheap check a server makes BEFORE upgrading a connection: does the workspace
+// exist? It returns nil when persistence is off. Errors are ErrWorkspaceNotFound or
+// ErrStoreUnavailable.
+func (h *Hub) Preflight(ctx context.Context, workspaceID string) error {
+	if h.cfg.Store == nil {
+		return nil
+	}
+	ok, err := h.cfg.Store.Exists(ctx, workspaceID)
+	if err != nil {
+		h.cfg.Logger.Warn("workspace lookup failed", "workspace", workspaceID, "err", err)
+		return ErrStoreUnavailable
+	}
+	if !ok {
+		return ErrWorkspaceNotFound
+	}
+	return nil
+}
+
+// StoreHealth pings the store (nil when persistence is off).
+func (h *Hub) StoreHealth(ctx context.Context) error {
+	if h.cfg.Store == nil {
+		return nil
+	}
+	return h.cfg.Store.Ping(ctx)
+}
+
 // Stats returns a snapshot of the hub's counters.
 func (h *Hub) Stats() StatsSnapshot { return h.stats.snapshot() }
 
@@ -50,8 +79,13 @@ func (h *Hub) Serve(ctx context.Context, workspaceID string, conn Conn) error {
 	r, err := h.join(workspaceID, p)
 	if err != nil {
 		code, reason := CloseTryAgainLater, err.Error()
-		if errors.Is(err, ErrShuttingDown) {
+		switch {
+		case errors.Is(err, ErrShuttingDown):
 			code = CloseGoingAway
+		case errors.Is(err, ErrWorkspaceNotFound):
+			code, reason = ClosePolicyViolation, "workspace not found"
+		case errors.Is(err, ErrStoreUnavailable):
+			reason = "workspace storage unavailable"
 		}
 		_ = conn.Close(code, reason)
 		return err

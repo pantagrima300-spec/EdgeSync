@@ -332,7 +332,11 @@ func TestJoinLeaveStorm(t *testing.T) {
 
 func TestFanOutEveryPeerReceivesEveryoneElsesFramesInOrder(t *testing.T) {
 	const peers, per = 8, 50
-	h := New(Config{})
+	// Every peer is sent (peers-1)*per = 350 frames in a burst before the test reads any. The default
+	// 256-frame send buffer would make this test depend on the writer goroutines keeping up (under
+	// -race and load they sometimes do not, and the hub then correctly kicks the peer as a slow
+	// consumer). A buffer larger than the burst makes overflow impossible by construction.
+	h := New(Config{SendBuffer: peers * per * 2})
 	cs := make([]*client, peers)
 	for i := range cs {
 		cs[i] = connect(t, h, "r", 2048)

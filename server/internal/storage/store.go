@@ -106,8 +106,22 @@ func isCode(err error, code string) bool {
 	return errors.As(err, &pe) && pe.Code == code
 }
 
+// Exists reports whether the workspace row exists. A malformed id is simply "no such workspace".
+func (s *Store) Exists(ctx context.Context, workspaceID string) (bool, error) {
+	var ok bool
+	err := s.pool.QueryRow(ctx, `select exists(select 1 from workspaces where id = $1::uuid)`, workspaceID).Scan(&ok)
+	if err != nil {
+		if isCode(err, "22P02") { // invalid_text_representation: not a UUID
+			return false, nil
+		}
+		return false, fmt.Errorf("storage: check workspace: %w", err)
+	}
+	return ok, nil
+}
+
 // Load returns a consistent view: snapshot and updates read in one repeatable-read transaction,
 // so a compaction committing in between cannot pair an old snapshot with new rows (or vice versa).
+// A workspace that does not exist is ErrNoWorkspace, so "empty" and "unknown" are never confused.
 func (s *Store) Load(ctx context.Context, workspaceID string) (State, error) {
 	var st State
 	tx, err := s.pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
@@ -115,6 +129,17 @@ func (s *Store) Load(ctx context.Context, workspaceID string) (State, error) {
 		return st, fmt.Errorf("storage: begin load: %w", err)
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
+
+	var exists bool
+	if err := tx.QueryRow(ctx, `select exists(select 1 from workspaces where id = $1::uuid)`, workspaceID).Scan(&exists); err != nil {
+		if isCode(err, "22P02") {
+			return State{}, ErrNoWorkspace
+		}
+		return State{}, fmt.Errorf("storage: check workspace: %w", err)
+	}
+	if !exists {
+		return State{}, ErrNoWorkspace
+	}
 
 	err = tx.QueryRow(ctx,
 		`select state_blob, state_vector, last_update_id from doc_snapshots where workspace_id = $1::uuid`,

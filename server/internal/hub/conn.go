@@ -37,6 +37,7 @@ const (
 	CloseNormal          = 1000
 	CloseGoingAway       = 1001
 	CloseUnsupportedData = 1003
+	ClosePolicyViolation = 1008
 	CloseMessageTooBig   = 1009
 	CloseTryAgainLater   = 1013
 )

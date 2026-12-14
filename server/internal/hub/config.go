@@ -1,6 +1,9 @@
 package hub
 
-import "time"
+import (
+	"log/slog"
+	"time"
+)
 
 // Config holds the hub's limits. Zero fields take the defaults below. The values are
 // initial guesses to be tuned by the M5 load tests, not measured optima.
@@ -12,6 +15,16 @@ type Config struct {
 	MaxLogBytes      int           // per-room update log cap; default 64 MiB
 	WriteTimeout     time.Duration // per-write deadline; default 10 s
 	MaxUnknownFrames int           // unknown-type frames tolerated per connection; default 3
+
+	// ---- persistence (all ignored when Store is nil) ----
+	Store           Store         // nil = rooms live in memory only (the M3 behaviour)
+	Logger          *slog.Logger  // nil = discard
+	LoadTimeout     time.Duration // loading a room from the store; default 10 s
+	PersistTimeout  time.Duration // one AppendBatch attempt; default 10 s
+	MaxPendingBytes int           // per-room bytes waiting for the store; default 8 MiB
+	PersistRetryMin time.Duration // first retry delay; default 100 ms
+	PersistRetryMax time.Duration // retry delay ceiling; default 5 s
+	IdleRoomTimeout time.Duration // a room with no peers and nothing pending is dropped after this; default 10 s
 }
 
 // DefaultConfig returns the documented defaults.
@@ -24,6 +37,13 @@ func DefaultConfig() Config {
 		MaxLogBytes:      64 << 20,
 		WriteTimeout:     10 * time.Second,
 		MaxUnknownFrames: 3,
+
+		LoadTimeout:     10 * time.Second,
+		PersistTimeout:  10 * time.Second,
+		MaxPendingBytes: 8 << 20,
+		PersistRetryMin: 100 * time.Millisecond,
+		PersistRetryMax: 5 * time.Second,
+		IdleRoomTimeout: 10 * time.Second,
 	}
 }
 
@@ -51,6 +71,27 @@ func (c Config) WithDefaults() Config {
 	}
 	if c.MaxUnknownFrames <= 0 {
 		c.MaxUnknownFrames = d.MaxUnknownFrames
+	}
+	if c.Logger == nil {
+		c.Logger = slog.New(slog.DiscardHandler)
+	}
+	if c.LoadTimeout <= 0 {
+		c.LoadTimeout = d.LoadTimeout
+	}
+	if c.PersistTimeout <= 0 {
+		c.PersistTimeout = d.PersistTimeout
+	}
+	if c.MaxPendingBytes <= 0 {
+		c.MaxPendingBytes = d.MaxPendingBytes
+	}
+	if c.PersistRetryMin <= 0 {
+		c.PersistRetryMin = d.PersistRetryMin
+	}
+	if c.PersistRetryMax <= 0 {
+		c.PersistRetryMax = d.PersistRetryMax
+	}
+	if c.IdleRoomTimeout <= 0 {
+		c.IdleRoomTimeout = d.IdleRoomTimeout
 	}
 	return c
 }

@@ -1,6 +1,6 @@
 # EdgeSync WebSocket Protocol
 
-Status: **M3 implemented** (relay in `server/`, client in `client/src/crdt/sync.ts`) and exercised
+Status: **M3 implemented; M4b persistence implemented** (relay in `server/`, client in `client/src/crdt/sync.ts`) and exercised
 end-to-end by `npm run test:e2e` against the real binary with stock `y-websocket` 3.1.0 clients.
 Items marked **[M4]** are planned, NOT implemented.
 
@@ -62,7 +62,26 @@ idempotently, so replays are safe.
 - `Awareness`: cached per peer, broadcast to the others, never stored.
 
 **Rooms** are owned by one goroutine each; every peer has a reader and a writer goroutine.
-A room with no peers is **evicted, and its in-memory log is lost** (see limitations).
+
+**Persistence (optional, M4b).** With a database URL the relay is backed by Postgres; without one it
+behaves as in M3 (in-memory, a room that empties is forgotten).
+- *Workspace ids* must then be canonical lowercase UUIDs of existing workspaces. A malformed id gets
+  HTTP 400, an unknown workspace 404, a database failure 503, all BEFORE the upgrade.
+- *Load:* a room loads its snapshot and update log when it is created; joins wait for the load. A failed
+  load closes joiners with 1013 ("workspace storage unavailable") and the next join retries.
+- *Write-behind:* an accepted update is appended to the in-memory log and broadcast IMMEDIATELY, then
+  handed to a per-room persister that writes it in order, in batches, retrying with backoff. The room
+  never waits on the database. If a room's unsaved updates exceed `max-pending-bytes` (8 MiB) only the
+  sender is closed with 1013. A payload the database rejects permanently is dropped, logged and counted
+  (`persist_dropped`), not retried forever.
+- *Loss window:* a hard crash can lose updates that were broadcast but not yet committed. Clients that
+  hold them re-push on reconnect (the join preamble's Step1), so the data is lost only if no client
+  holding it ever reconnects.
+- *Eviction:* a room with unsaved updates is NOT evicted when its last peer leaves, so a newcomer can
+  never load a stale document; it is evicted once clean. A retry after a lost commit acknowledgement
+  can store an update twice (harmless: Yjs is idempotent).
+- *Shutdown* flushes pending updates, bounded by the shutdown timeout.
+- `/healthz` reports `persistence` (off, ok, degraded, unavailable) and counters.
 
 ## Limits (defaults; configurable by flag or `EDGESYNC_*` env)
 | Limit | Value |
@@ -80,9 +99,12 @@ A room with no peers is **evicted, and its in-memory log is lost** (see limitati
 `1009` frame too large, `1013` try again later (slow consumer, room or log full, write timeout).
 
 ## Known limitations (M3), verified by tests
-1. **No persistence.** Evicted rooms and restarted relays lose their log. Connected clients repair
-   a restarted relay by re-pushing their state (e2e "crash" test); a client that joins an empty,
-   evicted room sees nothing (e2e "eviction" test). **[M4]** Postgres log and snapshots.
+1. **Persistence is optional.** Without a database, evicted rooms and restarted relays lose their log
+   (connected clients repair a restarted relay by re-pushing, e2e "crash" test; a joiner to an emptied
+   room sees nothing). With a database the state survives (e2e "persistence" tests).
+   **Log growth:** the relay's Step1 asks every joining client for its WHOLE state, and the reply is
+   logged as one more row (it does not hash-match earlier updates). Until compaction (M4c) the log grows
+   by roughly one document-sized row per join. Characterized by an e2e test.
 2. **A document whose full state exceeds the frame limit cannot sync, and the client now says so.**
    On every (re)connect the client sends its entire state as one `SyncStep2` frame. Over 1 MiB the
    relay closes it with 1009. The client (`crdt/sync.ts`) treats 1009 as terminal: status

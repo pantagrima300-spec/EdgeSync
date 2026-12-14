@@ -46,6 +46,11 @@ export interface Health {
   kicks: number
   rejected: number
   duplicates: number
+  persistence: 'off' | 'ok' | 'degraded' | 'unavailable'
+  persisted_updates: number
+  persist_errors: number
+  persist_dropped: number
+  pending_updates: number
 }
 
 export interface RelayProcess {
@@ -59,9 +64,18 @@ export interface RelayProcess {
   kill(): Promise<void>
 }
 
-export async function startRelay(exe: string, port?: number): Promise<RelayProcess> {
+export interface RelayOptions {
+  /** Postgres URL: turns persistence on (and applies migrations). Passed by environment, never as an argument. */
+  databaseUrl?: string
+}
+
+export async function startRelay(exe: string, port?: number, options: RelayOptions = {}): Promise<RelayProcess> {
   const p = port ?? (await freePort())
-  const child: ChildProcess = spawn(exe, ['-addr', `127.0.0.1:${p}`], { stdio: ['ignore', 'pipe', 'pipe'] })
+  const args = ['-addr', `127.0.0.1:${p}`, ...(options.databaseUrl ? ['-migrate'] : [])]
+  const env = { ...process.env }
+  if (options.databaseUrl) env.EDGESYNC_DATABASE_URL = options.databaseUrl
+  else delete env.EDGESYNC_DATABASE_URL
+  const child: ChildProcess = spawn(exe, args, { stdio: ['ignore', 'pipe', 'pipe'], env })
   let log = ''
   child.stdout?.on('data', (d: Buffer) => (log += d.toString()))
   child.stderr?.on('data', (d: Buffer) => (log += d.toString()))

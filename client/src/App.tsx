@@ -3,8 +3,10 @@ import { NoteEditor } from './components/NoteEditor.tsx'
 import { StatusBar } from './components/StatusBar.tsx'
 import { useIsHydrated, useWorkspace } from './store/useWorkspace.ts'
 
-// M2 has exactly one workspace. A workspace list arrives with auth and sync.
-export const DEFAULT_WORKSPACE_ID = 'local-workspace'
+// One workspace until sign-in and a workspace list arrive (M4e). Against a relay with a database the id
+// must be a UUID of an existing workspace: set VITE_WORKSPACE_ID (see scripts/seed-workspace.ps1).
+export const DEFAULT_WORKSPACE_ID: string =
+  (import.meta.env?.VITE_WORKSPACE_ID as string | undefined)?.trim() || 'local-workspace'
 
 export default function App() {
   const handle = useWorkspace(DEFAULT_WORKSPACE_ID)

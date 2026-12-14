@@ -40,11 +40,25 @@ func main() {
 // run is main without process globals, so tests can drive it. onListen, if non-nil, is
 // called with the bound address once the listener is up (useful with --addr :0).
 func run(ctx context.Context, args []string, getenv func(string) string, logOut io.Writer, onListen func(net.Addr)) error {
-	cfg, level, err := parseConfig(args, getenv, logOut)
+	opts, err := parseConfig(args, getenv, logOut)
 	if err != nil {
 		return err
 	}
-	logger := slog.New(slog.NewTextHandler(logOut, &slog.HandlerOptions{Level: level}))
+	cfg := opts.Server
+	logger := slog.New(slog.NewTextHandler(logOut, &slog.HandlerOptions{Level: opts.Level}))
+
+	if opts.DatabaseURL != "" {
+		store, err := openStore(ctx, opts.DatabaseURL, opts.Migrate)
+		if err != nil {
+			return err
+		}
+		// Closed only after srv.Run returns: shutdown flushes pending updates through it first.
+		defer store.Close()
+		cfg.Hub.Store = hubStore{s: store}
+		logger.Info("persistence enabled (Postgres)", "migrated", opts.Migrate)
+	} else {
+		logger.Warn("no database configured: rooms live in memory only and are lost when they empty or the relay restarts")
+	}
 
 	srv, err := server.New(cfg, logger)
 	if err != nil {
@@ -76,9 +90,11 @@ func isLoopback(a net.Addr) bool {
 
 // parseConfig builds the configuration from defaults, then EDGESYNC_* environment
 // variables, then flags (later sources win).
-func parseConfig(args []string, getenv func(string) string, out io.Writer) (server.Config, slog.Level, error) {
+func parseConfig(args []string, getenv func(string) string, out io.Writer) (options, error) {
 	cfg := server.DefaultConfig()
 	logLevel := "info"
+	var databaseURL string
+	var migrate bool
 
 	fs := flag.NewFlagSet("relay", flag.ContinueOnError)
 	fs.SetOutput(out)
@@ -97,6 +113,10 @@ func parseConfig(args []string, getenv func(string) string, out io.Writer) (serv
 	fs.DurationVar(&cfg.PongTimeout, "pong-timeout", cfg.PongTimeout, "time to wait for a pong")
 	fs.DurationVar(&cfg.ShutdownTimeout, "shutdown-timeout", cfg.ShutdownTimeout, "graceful shutdown bound")
 	fs.StringVar(&logLevel, "log-level", logLevel, "debug | info | warn | error")
+	fs.StringVar(&databaseURL, "database-url", "", "Postgres URL; empty = in-memory only. Prefer EDGESYNC_DATABASE_URL: a flag is visible in the process list")
+	fs.BoolVar(&migrate, "migrate", false, "apply the embedded schema migrations at startup")
+	fs.IntVar(&cfg.Hub.MaxPendingBytes, "max-pending-bytes", cfg.Hub.MaxPendingBytes, "per-room bytes waiting to be saved before the sender is refused")
+	fs.DurationVar(&cfg.Hub.LoadTimeout, "load-timeout", cfg.Hub.LoadTimeout, "time allowed to load a room from the database")
 
 	// Environment first, so explicit flags override it.
 	var envErr error
@@ -109,20 +129,31 @@ func parseConfig(args []string, getenv func(string) string, out io.Writer) (serv
 		}
 	})
 	if envErr != nil {
-		return cfg, 0, envErr
+		return options{}, envErr
 	}
 	if err := fs.Parse(args); err != nil {
-		return cfg, 0, err
+		return options{}, err
 	}
 
 	var level slog.Level
 	if err := level.UnmarshalText([]byte(logLevel)); err != nil {
-		return cfg, 0, fmt.Errorf("invalid --log-level %q", logLevel)
+		return options{}, fmt.Errorf("invalid --log-level %q", logLevel)
+	}
+	if migrate && databaseURL == "" {
+		return options{}, errors.New("--migrate needs a database URL")
 	}
 	if err := cfg.Validate(); err != nil {
-		return cfg, 0, err
+		return options{}, err
 	}
-	return cfg, level, nil
+	return options{Server: cfg, Level: level, DatabaseURL: databaseURL, Migrate: migrate}, nil
+}
+
+// options is everything parseConfig produces.
+type options struct {
+	Server      server.Config
+	Level       slog.Level
+	DatabaseURL string // a secret: never log it
+	Migrate     bool
 }
 
 func splitList(v string) []string {

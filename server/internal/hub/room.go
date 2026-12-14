@@ -4,6 +4,9 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"errors"
+	"log/slog"
+	"time"
 
 	"edgesync/server/internal/protocol"
 )
@@ -15,6 +18,7 @@ const (
 	evLeave
 	evFrame
 	evShutdown
+	evPersisted // the persister drained its queue: a dirty room may now be clean
 )
 
 type event struct {
@@ -33,13 +37,17 @@ type room struct {
 	cfg   *Config
 	stats *stats
 
+	store Store // nil: in-memory only
+	log   *slog.Logger
+	pers  *persister // nil when store is nil
+
 	events chan event
 	done   chan struct{} // closed when run() returns
 
 	// ---- owned by run() ----
 	peers     map[*peer]struct{}
 	awareness map[*peer][]byte // each peer's most recent awareness frame (wire form)
-	log       [][]byte         // update payloads, append-only
+	updates   [][]byte         // update payloads, append-only (snapshot first when loaded)
 	logBytes  int
 	seen      map[[sha256.Size]byte]struct{} // exact-duplicate suppression
 	closing   bool
@@ -51,6 +59,8 @@ func newRoom(id string, h *Hub) *room {
 		hub:       h,
 		cfg:       &h.cfg,
 		stats:     &h.stats,
+		store:     h.cfg.Store,
+		log:       h.cfg.Logger,
 		events:    make(chan event, 64),
 		done:      make(chan struct{}),
 		peers:     make(map[*peer]struct{}),
@@ -120,33 +130,121 @@ func (r *room) shutdown() {
 func (r *room) run() {
 	defer r.hub.roomsWG.Done()
 	defer close(r.done)
-	for ev := range r.events {
-		switch ev.kind {
-		case evJoin:
-			r.handleJoin(ev)
-		case evFrame:
-			r.handleFrame(ev.p, ev.frame)
-		case evShutdown:
-			r.closing = true
-			for p := range r.peers {
-				p.kick(CloseGoingAway, "server shutting down")
+
+	if r.store != nil {
+		if !r.load() {
+			return
+		}
+		r.pers = newPersister(r.id, r.store, r.cfg, r.stats, r.log, r.persisterIdle)
+		go r.pers.run()
+		defer r.pers.shutdown()
+	}
+
+	// A room that was created but never got a peer (the joiner gave up) must not live forever.
+	idle := time.NewTimer(r.cfg.IdleRoomTimeout)
+	defer idle.Stop()
+	for {
+		select {
+		case ev := <-r.events:
+			if r.handle(ev) {
+				return
 			}
-		case evLeave:
-			if _, ok := r.peers[ev.p]; ok {
-				delete(r.peers, ev.p)
-				delete(r.awareness, ev.p)
-				r.stats.peers.Add(-1)
-				close(ev.p.send) // we are the only sender, so this cannot race a send
-			}
-			close(ev.ack)
-			if len(r.peers) == 0 {
-				// Unregister, then exit. Anyone who already holds a pointer to this room
-				// notices via r.done and looks the room up again.
+		case <-idle.C:
+			if len(r.peers) == 0 && r.clean() {
 				r.hub.evict(r)
 				return
 			}
+			idle.Reset(r.cfg.IdleRoomTimeout)
 		}
 	}
+}
+
+// clean reports that nothing is waiting for the store. A room with peers is never evicted;
+// a room without peers is evicted only when it is clean, otherwise a newcomer could load
+// from the store before the old writes landed and see a stale document.
+func (r *room) clean() bool { return r.pers == nil || r.pers.pending() == 0 }
+
+// persisterIdle runs on the persister goroutine: tell the room its queue drained.
+func (r *room) persisterIdle(ctx context.Context) {
+	select {
+	case r.events <- event{kind: evPersisted}:
+	case <-ctx.Done():
+	}
+}
+
+// handle processes one event and reports whether the room goroutine should exit.
+func (r *room) handle(ev event) (exit bool) {
+	switch ev.kind {
+	case evJoin:
+		r.handleJoin(ev)
+	case evFrame:
+		r.handleFrame(ev.p, ev.frame)
+	case evShutdown:
+		r.closing = true
+		for p := range r.peers {
+			p.kick(CloseGoingAway, "server shutting down")
+		}
+		if len(r.peers) == 0 && r.clean() {
+			r.hub.evict(r)
+			return true
+		}
+	case evPersisted:
+		if len(r.peers) == 0 && r.clean() {
+			r.hub.evict(r)
+			return true
+		}
+	case evLeave:
+		if _, ok := r.peers[ev.p]; ok {
+			delete(r.peers, ev.p)
+			delete(r.awareness, ev.p)
+			r.stats.peers.Add(-1)
+			close(ev.p.send) // we are the only sender, so this cannot race a send
+		}
+		close(ev.ack)
+		if len(r.peers) == 0 && r.clean() {
+			// Unregister, then exit. Anyone who already holds a pointer to this room
+			// notices via r.done and looks the room up again.
+			r.hub.evict(r)
+			return true
+		}
+	}
+	return false
+}
+
+// load fills the room from the store. On failure the room unregisters itself (so the next join
+// builds a fresh room and retries the load) and answers the joins already queued with an error.
+func (r *room) load() bool {
+	ctx, cancel := context.WithTimeout(context.Background(), r.cfg.LoadTimeout)
+	defer cancel()
+	loaded, err := r.store.Load(ctx, r.id)
+	if err != nil {
+		r.stats.loadFailures.Add(1)
+		r.log.Warn("room load failed", "workspace", r.id, "err", err)
+		r.hub.evict(r)
+		if !errors.Is(err, ErrWorkspaceNotFound) {
+			err = ErrStoreUnavailable // do not leak internals to clients
+		}
+		for {
+			select {
+			case ev := <-r.events:
+				switch ev.kind {
+				case evJoin:
+					ev.reply <- err
+				case evLeave:
+					close(ev.ack)
+				}
+			default:
+				return false
+			}
+		}
+	}
+	for _, u := range loaded.Updates {
+		r.updates = append(r.updates, u)
+		r.logBytes += len(u)
+		r.seen[sha256.Sum256(u)] = struct{}{}
+	}
+	r.stats.loads.Add(1)
+	return true
 }
 
 func (r *room) handleJoin(ev event) {
@@ -157,8 +255,8 @@ func (r *room) handleJoin(ev event) {
 		r.stats.rejected.Add(1)
 		ev.reply <- ErrRoomFull
 	default:
-		n := len(r.log)
-		snap := initialState{log: r.log[:n:n]} // capped: later appends cannot alias it
+		n := len(r.updates)
+		snap := initialState{log: r.updates[:n:n]} // capped: later appends cannot alias it
 		for other, a := range r.awareness {
 			if other != ev.p {
 				snap.awareness = append(snap.awareness, a)
@@ -223,8 +321,15 @@ func (r *room) handleUpdate(from *peer, payload []byte) {
 		from.kick(CloseTryAgainLater, "room update log is full")
 		return
 	}
+	if r.pers != nil && !r.pers.enqueue(payload) {
+		// The store is not keeping up. Refuse this sender's write instead of buffering without
+		// limit; its edits stay in its own IndexedDB and are re-pushed on reconnect.
+		r.stats.kicks.Add(1)
+		from.kick(CloseTryAgainLater, "server is behind on saving; try again")
+		return
+	}
 	r.seen[sum] = struct{}{}
-	r.log = append(r.log, payload)
+	r.updates = append(r.updates, payload)
 	r.logBytes += len(payload)
 	// Always forwarded as Update, even if it arrived as SyncStep2: y-websocket flips
 	// `synced` on any Step2, and another peer's Step2 must not do that to a newcomer.

@@ -22,6 +22,9 @@ import (
 
 var workspaceIDPattern = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
 
+// With persistence the id is a database key: a canonical lowercase UUID.
+var uuidPattern = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
+
 // Server wires the hub to HTTP.
 type Server struct {
 	cfg      Config
@@ -38,6 +41,9 @@ func New(cfg Config, log *slog.Logger) (*Server, error) {
 	}
 	if log == nil {
 		log = slog.New(slog.DiscardHandler)
+	}
+	if cfg.Hub.Logger == nil {
+		cfg.Hub.Logger = log
 	}
 	return &Server{cfg: cfg, hub: hub.New(cfg.Hub), log: log}, nil
 }
@@ -63,8 +69,25 @@ func (s *Server) handleWS(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "invalid workspace id", http.StatusBadRequest)
 		return
 	}
+	if s.hub.PersistenceEnabled() && !uuidPattern.MatchString(id) {
+		http.Error(w, "workspace id must be a UUID", http.StatusBadRequest)
+		return
+	}
 	if s.draining.Load() {
 		http.Error(w, "shutting down", http.StatusServiceUnavailable)
+		return
+	}
+	// Does the workspace exist? Asked BEFORE upgrading, so a wrong id is an ordinary HTTP 404 and
+	// no room is created for it.
+	pre, cancelPre := context.WithTimeout(r.Context(), 3*time.Second)
+	preErr := s.hub.Preflight(pre, id)
+	cancelPre()
+	switch {
+	case errors.Is(preErr, hub.ErrWorkspaceNotFound):
+		http.Error(w, "workspace not found", http.StatusNotFound)
+		return
+	case preErr != nil:
+		http.Error(w, "workspace storage unavailable", http.StatusServiceUnavailable)
 		return
 	}
 
@@ -146,14 +169,37 @@ type healthResponse struct {
 	Kicks      int64  `json:"kicks"`
 	Rejected   int64  `json:"rejected"`
 	Duplicates int64  `json:"duplicates"`
+
+	// Persistence: "off" (in-memory relay), "ok", "degraded" (some room is retrying writes) or
+	// "unavailable" (the database does not answer a ping).
+	Persistence    string `json:"persistence"`
+	Persisted      int64  `json:"persisted_updates"`
+	PersistErrors  int64  `json:"persist_errors"`
+	PersistDropped int64  `json:"persist_dropped"`
+	Pending        int64  `json:"pending_updates"`
 }
 
-func (s *Server) handleHealth(w http.ResponseWriter, _ *http.Request) {
+func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 	st := s.hub.Stats()
 	resp := healthResponse{
 		Status: "ok", Rooms: st.Rooms, Peers: st.Peers,
 		FramesIn: st.FramesIn, FramesOut: st.FramesOut,
 		Kicks: st.Kicks, Rejected: st.Rejected, Duplicates: st.Duplicates,
+		Persistence: "off", Persisted: st.Persisted, PersistErrors: st.PersistErrors,
+		PersistDropped: st.PersistDropped, Pending: st.Pending,
+	}
+	if s.hub.PersistenceEnabled() {
+		ping, cancel := context.WithTimeout(r.Context(), time.Second)
+		err := s.hub.StoreHealth(ping)
+		cancel()
+		switch {
+		case err != nil:
+			resp.Persistence = "unavailable"
+		case st.Degraded > 0:
+			resp.Persistence = "degraded"
+		default:
+			resp.Persistence = "ok"
+		}
 	}
 	code := http.StatusOK
 	if s.draining.Load() {

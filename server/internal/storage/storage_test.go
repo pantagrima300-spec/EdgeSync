@@ -553,3 +553,22 @@ func TestPurgeRetiredOnlyRemovesOldRetiredRows(t *testing.T) {
 		t.Fatalf("live tail damaged by purge: %+v", st.Updates)
 	}
 }
+
+func TestExistsAndLoadDistinguishUnknownFromEmpty(t *testing.T) {
+	s, ctx := testStore(t), context.Background()
+	ws := newWorkspace(t)
+	if ok, err := s.Exists(ctx, ws); err != nil || !ok {
+		t.Fatalf("existing workspace: ok=%v err=%v", ok, err)
+	}
+	for _, id := range []string{"00000000-0000-4000-8000-000000000000", "not-a-uuid", ""} {
+		if ok, err := s.Exists(ctx, id); err != nil || ok {
+			t.Fatalf("Exists(%q) = %v, %v; want false, nil", id, ok, err)
+		}
+		if _, err := s.Load(ctx, id); !errors.Is(err, storage.ErrNoWorkspace) {
+			t.Fatalf("Load(%q) err = %v, want ErrNoWorkspace", id, err)
+		}
+	}
+	if st, err := s.Load(ctx, ws); err != nil || len(st.Updates) != 0 {
+		t.Fatalf("an existing, empty workspace must load fine: %+v err=%v", st, err)
+	}
+}

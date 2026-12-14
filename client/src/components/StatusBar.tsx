@@ -49,7 +49,7 @@ export function StatusBar({ handle, workspaceId }: { handle: WorkspaceDoc | null
         className={`pill pill-sync-${sync.status}`}
         role="status"
         aria-live="polite"
-        title={sync.detail ?? "Synced = the relay completed its exchange with this tab. Nothing is stored on a server until milestone 4."}
+        title={sync.detail ?? "Synced = the relay completed its exchange with this tab. Whether the relay also saves to a database depends on how it was started."}
       >
         <span className="dot" aria-hidden="true" />
         {SYNC_LABEL[sync.status]}

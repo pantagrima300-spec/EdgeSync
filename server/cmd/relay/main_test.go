@@ -4,12 +4,16 @@ import (
 	"bytes"
 	"context"
 	"net"
+	"net/http"
+	"net/url"
+	"os"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/coder/websocket"
+	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 func noEnv(string) string { return "" }
@@ -34,7 +38,8 @@ func (s *syncBuffer) String() string {
 }
 
 func TestParseConfigDefaults(t *testing.T) {
-	cfg, _, err := parseConfig(nil, noEnv, &bytes.Buffer{})
+	opts, err := parseConfig(nil, noEnv, &bytes.Buffer{})
+	cfg := opts.Server
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -56,7 +61,8 @@ func TestEnvironmentThenFlagsOverrideDefaults(t *testing.T) {
 		"EDGESYNC_ALLOWED_ORIGINS": "a.example, b.example",
 		"EDGESYNC_PING_INTERVAL":   "45s",
 	})
-	cfg, _, err := parseConfig([]string{"--max-rooms", "7"}, env, &bytes.Buffer{})
+	opts, err := parseConfig([]string{"--max-rooms", "7"}, env, &bytes.Buffer{})
+	cfg := opts.Server
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -88,7 +94,7 @@ func TestParseConfigRejectsBadInput(t *testing.T) {
 		"origin pattern typo": {args: []string{"--allowed-origins", "[x"}},
 	}
 	for name, c := range cases {
-		if _, _, err := parseConfig(c.args, envOf(c.env), &bytes.Buffer{}); err == nil {
+		if _, err := parseConfig(c.args, envOf(c.env), &bytes.Buffer{}); err == nil {
 			t.Errorf("%s: accepted", name)
 		}
 	}
@@ -160,5 +166,128 @@ func TestRunFailsClearlyWhenThePortIsTaken(t *testing.T) {
 	err = run(context.Background(), []string{"--addr", ln.Addr().String()}, noEnv, &bytes.Buffer{}, nil)
 	if err == nil || !strings.Contains(err.Error(), "listen on") {
 		t.Fatalf("err = %v, want a 'listen on ...' error", err)
+	}
+}
+
+// ------------------------------------------------------------------ database wiring
+
+func TestDatabaseOptionsAndTheirPrecedence(t *testing.T) {
+	opts, err := parseConfig(nil, envOf(map[string]string{"EDGESYNC_DATABASE_URL": "postgres://u:p@h/db"}), &bytes.Buffer{})
+	if err != nil || opts.DatabaseURL != "postgres://u:p@h/db" || opts.Migrate {
+		t.Fatalf("env: %+v err=%v", opts, err)
+	}
+	opts, err = parseConfig([]string{"--database-url", "postgres://flag@h/db", "--migrate"},
+		envOf(map[string]string{"EDGESYNC_DATABASE_URL": "postgres://env@h/db"}), &bytes.Buffer{})
+	if err != nil || opts.DatabaseURL != "postgres://flag@h/db" || !opts.Migrate {
+		t.Fatalf("flag must beat env: %+v err=%v", opts, err)
+	}
+	if _, err := parseConfig([]string{"--migrate"}, noEnv, &bytes.Buffer{}); err == nil {
+		t.Fatal("--migrate without a database URL must be rejected")
+	}
+	opts, err = parseConfig(nil, noEnv, &bytes.Buffer{})
+	if err != nil || opts.DatabaseURL != "" {
+		t.Fatalf("default must be in-memory: %+v err=%v", opts, err)
+	}
+}
+
+func TestDatabaseErrorsNeverContainThePassword(t *testing.T) {
+	const pw = "hunter2-very-secret"
+	for _, dsn := range []string{
+		"postgres://app:" + pw + "@127.0.0.1:1/db?sslmode=disable&connect_timeout=2", // refused
+		"postgres://app:" + pw + "@host:notaport/db",                                 // malformed
+		"postgres://app:" + pw + "@/db?host=%zz",                                     // malformed
+	} {
+		_, err := openStore(context.Background(), dsn, false)
+		if err == nil {
+			t.Fatalf("expected an error for %q", dsn)
+		}
+		if strings.Contains(err.Error(), pw) {
+			t.Fatalf("error leaks the password: %v", err)
+		}
+	}
+	if got := redact("failed: "+"postgres://a:"+pw+"@h/db", "postgres://a:"+pw+"@h/db"); strings.Contains(got, pw) {
+		t.Fatalf("redact left the password in %q", got)
+	}
+}
+
+func TestRunWithPostgresPersistsValidatesAndNeverLogsTheDSN(t *testing.T) {
+	dsn := os.Getenv("EDGESYNC_TEST_DATABASE_URL")
+	if dsn == "" {
+		if os.Getenv("EDGESYNC_REQUIRE_DB") == "1" {
+			t.Fatal("EDGESYNC_TEST_DATABASE_URL is not set but EDGESYNC_REQUIRE_DB=1")
+		}
+		t.Skip("EDGESYNC_TEST_DATABASE_URL not set")
+	}
+	// Seed one workspace directly (the relay itself cannot create workspaces until M4d/M4e).
+	// The relay migrates first, so run it before the insert.
+	logs := &syncBuffer{}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	addrCh := make(chan net.Addr, 1)
+	done := make(chan error, 1)
+	go func() {
+		done <- run(ctx, []string{"--addr", "127.0.0.1:0", "--migrate"},
+			envOf(map[string]string{"EDGESYNC_DATABASE_URL": dsn}), logs, func(a net.Addr) { addrCh <- a })
+	}()
+	var addr net.Addr
+	select {
+	case addr = <-addrCh:
+	case err := <-done:
+		t.Fatalf("run exited early: %v\nlogs:\n%s", err, logs.String())
+	case <-time.After(15 * time.Second):
+		t.Fatal("relay never started listening")
+	}
+
+	pool, err := pgxpool.New(ctx, dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+	var ws string
+	if err := pool.QueryRow(ctx, `insert into workspaces (owner_id, title) values (gen_random_uuid(), 'relay test') returning id::text`).Scan(&ws); err != nil {
+		t.Fatal(err)
+	}
+
+	status := func(path string) int {
+		resp, err := http.Get("http://" + addr.String() + path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		return resp.StatusCode
+	}
+	if got := status("/ws/not-a-uuid"); got != http.StatusBadRequest {
+		t.Fatalf("non-UUID: %d, want 400", got)
+	}
+	if got := status("/ws/00000000-0000-4000-8000-000000000000"); got != http.StatusNotFound {
+		t.Fatalf("unknown workspace: %d, want 404", got)
+	}
+
+	dctx, dcancel := context.WithTimeout(ctx, 5*time.Second)
+	defer dcancel()
+	c, _, err := websocket.Dial(dctx, "ws://"+addr.String()+"/ws/"+ws, nil)
+	if err != nil {
+		t.Fatalf("dial a real workspace: %v", err)
+	}
+	if _, _, err := c.Read(dctx); err != nil {
+		t.Fatalf("no preamble from a persistent room: %v", err)
+	}
+	c.Close(websocket.StatusNormalClosure, "")
+
+	cancel()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("run returned %v after shutdown", err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("run did not stop")
+	}
+	u, _ := url.Parse(dsn)
+	if pw, ok := u.User.Password(); ok && strings.Contains(logs.String(), pw) {
+		t.Fatalf("the relay logged the database password:\n%s", logs.String())
+	}
+	if !strings.Contains(logs.String(), "persistence enabled") {
+		t.Fatalf("missing startup line:\n%s", logs.String())
 	}
 }

@@ -12,12 +12,23 @@ type stats struct {
 	ignored    atomic.Int64 // frames deliberately ignored (client SyncStep1, auth)
 	rooms      atomic.Int64 // gauge
 	peers      atomic.Int64 // gauge
+
+	loads          atomic.Int64 // rooms loaded from the store
+	loadFailures   atomic.Int64 // room loads that failed
+	persisted      atomic.Int64 // updates confirmed by the store
+	persistErrors  atomic.Int64 // failed write attempts (each retry counts)
+	persistDropped atomic.Int64 // updates the store rejected permanently
+	pending        atomic.Int64 // gauge: updates waiting for the store
+	degraded       atomic.Int64 // gauge: rooms currently retrying a failing store
 }
 
 // StatsSnapshot is a point-in-time copy of the counters.
 type StatsSnapshot struct {
 	FramesIn, FramesOut, Kicks, Rejected, Duplicates, Ignored int64
 	Rooms, Peers                                              int64
+
+	Loads, LoadFailures, Persisted, PersistErrors, PersistDropped int64
+	Pending, Degraded                                             int64
 }
 
 func (s *stats) snapshot() StatsSnapshot {
@@ -30,5 +41,13 @@ func (s *stats) snapshot() StatsSnapshot {
 		Ignored:    s.ignored.Load(),
 		Rooms:      s.rooms.Load(),
 		Peers:      s.peers.Load(),
+
+		Loads:          s.loads.Load(),
+		LoadFailures:   s.loadFailures.Load(),
+		Persisted:      s.persisted.Load(),
+		PersistErrors:  s.persistErrors.Load(),
+		PersistDropped: s.persistDropped.Load(),
+		Pending:        s.pending.Load(),
+		Degraded:       s.degraded.Load(),
 	}
 }
