@@ -63,12 +63,22 @@ func (m *memSharing) SetMemberRole(_ context.Context, ws, user, role string) err
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.last = map[string]string{"ws": ws, "user": user, "role": role}
+	if m.err == nil {
+		m.dir.mu.Lock()
+		m.dir.roles[ws+"/"+user] = role
+		m.dir.mu.Unlock()
+	}
 	return m.err
 }
 func (m *memSharing) RemoveMember(_ context.Context, ws, user string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.last = map[string]string{"ws": ws, "user": user}
+	if m.err == nil {
+		m.dir.mu.Lock()
+		delete(m.dir.roles, ws+"/"+user)
+		m.dir.mu.Unlock()
+	}
 	return m.err
 }
 func (m *memSharing) ClaimInvites(_ context.Context, user, email string) error {

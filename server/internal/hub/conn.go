@@ -40,7 +40,12 @@ const (
 	ClosePolicyViolation = 1008
 	// CloseTokenExpired is in the 4400-4499 range y-websocket treats as "do not reconnect blindly":
 	// the client must obtain a fresh token first.
-	CloseTokenExpired  = 4401
+	CloseTokenExpired = 4401
+	// CloseRoleChanged: the person's role in the workspace changed while connected. The client asks the
+	// relay for its role again and reconnects (4400-4499 is never retried blindly).
+	CloseRoleChanged = 4402
+	// CloseAccessRemoved: the person was removed from the workspace. Terminal: reconnecting would be refused.
+	CloseAccessRemoved = 4403
 	CloseMessageTooBig = 1009
 	CloseTryAgainLater = 1013
 )

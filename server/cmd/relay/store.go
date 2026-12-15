@@ -76,6 +76,10 @@ func (d directory) Role(ctx context.Context, ws, user string) (string, error) {
 	return d.s.Role(ctx, ws, user)
 }
 
+func (d directory) Roles(ctx context.Context, ws string, users []string) (map[string]string, error) {
+	return d.s.Roles(ctx, ws, users)
+}
+
 func (d directory) CreateWorkspace(ctx context.Context, owner, title string) (string, error) {
 	id, err := d.s.CreateWorkspace(ctx, owner, title)
 	if errors.Is(err, storage.ErrInvalidTitle) {

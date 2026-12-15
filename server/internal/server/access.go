@@ -24,6 +24,12 @@ type Directory interface {
 	ListWorkspaces(ctx context.Context, userID string) ([]WorkspaceInfo, error)
 }
 
+// RoleLister is an optional extra for a Directory: the roles of several users in one workspace with one query.
+// With it the relay can periodically re-check who is connected (see sweep.go).
+type RoleLister interface {
+	Roles(ctx context.Context, workspaceID string, userIDs []string) (map[string]string, error)
+}
+
 // WorkspaceInfo is one entry of GET /api/workspaces.
 type WorkspaceInfo struct {
 	ID        string    `json:"id"`
@@ -203,7 +209,7 @@ func (s *Server) admit(w http.ResponseWriter, r *http.Request, workspaceID strin
 		}
 		return hub.Access{}, false
 	}
-	return hub.Access{Role: role, Expires: claims.Expires}, true
+	return hub.Access{Role: role, Expires: claims.Expires, UserID: claims.Subject}, true
 }
 
 // canWrite reports whether a role may upload snapshots.

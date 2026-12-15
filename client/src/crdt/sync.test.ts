@@ -354,6 +354,43 @@ describe('access tokens', () => {
     expect(tokenOf(relay.urls[relay.urls.length - 1])).toBe('renewed')
   })
 
+  it('treats close 4403 (access removed) as terminal, says so, tells the app once, and never reconnects by itself', async () => {
+    const changes: string[] = []
+    const c = client(uniqueRoom(), { token: 't', onAccessChange: (x) => changes.push(x) })
+    await waitFor(() => status(c) === 'synced', 'synced')
+    const accepted = relay.accepted()
+
+    relay.closeAll(4403, 'access removed')
+    await waitFor(() => status(c) === 'blocked', 'blocked after 4403')
+    expect(c.sync.getState().detail).toMatch(/access .* was removed/i)
+    expect(changes).toEqual(['removed'])
+    await new Promise((r) => setTimeout(r, 700)) // longer than the test backoff
+    expect(relay.accepted()).toBe(accepted)
+  })
+
+  it('treats close 4402 (role changed) as terminal and hands the decision to the app', async () => {
+    const changes: string[] = []
+    const c = client(uniqueRoom(), { token: 't', onAccessChange: (x) => changes.push(x) })
+    await waitFor(() => status(c) === 'synced', 'synced')
+    const accepted = relay.accepted()
+
+    relay.closeAll(4402, 'role changed')
+    await waitFor(() => status(c) === 'blocked', 'blocked after 4402')
+    expect(changes).toEqual(['role-changed'])
+    await new Promise((r) => setTimeout(r, 700))
+    expect(relay.accepted()).toBe(accepted) // the app, not the socket, decides to reconnect
+  })
+
+  it('does not call onAccessChange for ordinary closes or after destroy', async () => {
+    const changes: string[] = []
+    const c = client(uniqueRoom(), { token: 't', onAccessChange: (x) => changes.push(x) })
+    await waitFor(() => status(c) === 'synced', 'synced')
+    relay.dropAll()
+    await waitFor(() => relay.urls.length >= 2, 'a reconnect')
+    c.sync.destroy()
+    expect(changes).toEqual([])
+  })
+
   it('puts the current token on snapshot uploads as a Bearer header', async () => {
     const calls: Array<{ headers: Record<string, string> }> = []
     const fetchImpl = ((_url: string, init: RequestInit) => {

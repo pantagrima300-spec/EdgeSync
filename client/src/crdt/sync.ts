@@ -65,6 +65,9 @@ export interface SyncOptions {
    *  set headers on a WebSocket) and as a Bearer header on snapshot uploads. Omit for a local relay without
    *  authentication. Replace it with `setToken` before it expires. */
   token?: string | null
+  /** Called when the relay closes this connection because the person was removed ('removed') or their role
+   *  changed ('role-changed'). The connection stays closed: the app decides what to do next. */
+  onAccessChange?: (change: AccessChange) => void
 }
 
 export interface SyncHandle {
@@ -126,6 +129,12 @@ export function snapshotBody(token: Uint8Array, vector: Uint8Array, state: Uint8
 const CLOSE_MESSAGE_TOO_BIG = 1009
 /** The relay closes a socket with this code when the token that opened it has expired. */
 const CLOSE_TOKEN_EXPIRED = 4401
+/** The relay closes a socket with these when the owner changed this person's role (4402) or removed them (4403). */
+const CLOSE_ROLE_CHANGED = 4402
+const CLOSE_ACCESS_REMOVED = 4403
+
+/** What the relay told this connection about the person's access. */
+export type AccessChange = 'removed' | 'role-changed'
 
 /** Relay URL from the Vite env (VITE_RELAY_URL), else the local default. Empty string disables. */
 export function relayUrlFromEnv(): string | null {
@@ -147,6 +156,7 @@ export function openSync(handle: WorkspaceDoc, options: SyncOptions = {}): SyncH
     snapshotUrl,
     fetchImpl,
     token = null,
+    onAccessChange,
   } = options
 
   const listeners = new Set<() => void>()
@@ -283,6 +293,15 @@ export function openSync(handle: WorkspaceDoc, options: SyncOptions = {}): SyncH
     if (info.code === CLOSE_MESSAGE_TOO_BIG) {
       blockedDetail = tooLargeDetail(stateBytes())
       onProviderChange()
+    } else if (info.code === CLOSE_ACCESS_REMOVED || info.code === CLOSE_ROLE_CHANGED) {
+      // Both are terminal here (4400-4499 are not retried). The app decides what happens next: after a removal it
+      // leaves the workspace; after a role change it asks the relay for the new role and opens the workspace again.
+      const removed = info.code === CLOSE_ACCESS_REMOVED
+      blockedDetail = removed
+        ? 'Your access to this workspace was removed. Your copy stays on this device.'
+        : 'Your role in this workspace changed. Reconnecting with the new role…'
+      onProviderChange()
+      if (!destroyed) onAccessChange?.(removed ? 'removed' : 'role-changed')
     } else if (info.code === CLOSE_TOKEN_EXPIRED) {
       // Reconnecting with the same token would be refused again: wait for setToken + retry.
       if (provider.params.token && provider.params.token !== tokenAtConnect && !destroyed) {

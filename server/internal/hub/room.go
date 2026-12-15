@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"errors"
 	"log/slog"
+	"strings"
 	"time"
 
 	"edgesync/server/internal/protocol"
@@ -21,6 +22,8 @@ const (
 	evPersisted // the persister drained its queue: a dirty room may now be clean
 	evCompact   // a client uploaded a snapshot (see compact.go)
 	evCompacted // the store finished that upload
+	evRevoke    // a user's access changed (see Hub.Revoke)
+	evOccupants // who is connected (see Hub.Occupants)
 )
 
 type event struct {
@@ -31,6 +34,15 @@ type event struct {
 	ack   chan struct{} // evLeave: closed once the peer is removed
 	req   *compactReq   // evCompact
 	done  *compactDone  // evCompacted
+
+	revoke    *revokeReq    // evRevoke
+	occupants chan []string // evOccupants
+}
+
+type revokeReq struct {
+	user  string
+	role  string // the role now; "" = removed
+	reply chan int
 }
 
 // room owns one workspace's live state. All fields below the marker are touched ONLY by
@@ -204,6 +216,10 @@ func (r *room) handle(ev event) (exit bool) {
 			r.hub.evict(r)
 			return true
 		}
+	case evRevoke:
+		ev.revoke.reply <- r.handleRevoke(ev.revoke)
+	case evOccupants:
+		ev.occupants <- r.occupantIDs()
 	case evCompact:
 		r.handleCompact(ev.req)
 	case evCompacted:
@@ -233,6 +249,45 @@ func (r *room) handle(ev event) (exit bool) {
 		}
 	}
 	return false
+}
+
+// handleRevoke closes the connections of one user that no longer match their role. Runs in the room goroutine,
+// the only place that reads r.peers, so it cannot race a join or a leave. user ids are compared without
+// regard to case because the database accepts either spelling of a UUID.
+func (r *room) handleRevoke(q *revokeReq) int {
+	n := 0
+	for p := range r.peers {
+		if p.user == "" || !strings.EqualFold(p.user, q.user) || p.dead.Load() {
+			continue
+		}
+		switch {
+		case q.role == "":
+			p.kick(CloseAccessRemoved, "access to this workspace was removed")
+		case (q.role == RoleViewer) != p.viewer:
+			p.kick(CloseRoleChanged, "your role in this workspace changed")
+		default:
+			continue
+		}
+		r.stats.revoked.Add(1)
+		n++
+	}
+	return n
+}
+
+func (r *room) occupantIDs() []string {
+	seen := make(map[string]struct{}, len(r.peers))
+	var out []string
+	for p := range r.peers {
+		if p.user == "" || p.dead.Load() {
+			continue
+		}
+		k := strings.ToLower(p.user)
+		if _, dup := seen[k]; !dup {
+			seen[k] = struct{}{}
+			out = append(out, p.user)
+		}
+	}
+	return out
 }
 
 // load fills the room from the store. On failure the room unregisters itself (so the next join

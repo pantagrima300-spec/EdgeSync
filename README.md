@@ -79,6 +79,6 @@ compose.yaml, .env.example
 
 ## Known limits
 
-No rate limiting; one relay process per database; role changes apply at the next connection or token expiry; no
+No rate limiting; one relay process per database; removal and role changes close open connections at once (one relay process; the account itself is not revoked); no
 email for invites (the owner tells people to sign in with that address); load numbers come from one laptop with synthetic messages. The full list is in `docs/protocol.md`
 and `docs/auth.md`.

@@ -1,5 +1,12 @@
 import { useCallback, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { apiBaseFromRelay, createWorkspaceApi, type WorkspaceInfo } from './api/workspaces.ts'
+import {
+  apiBaseFromRelay,
+  createWorkspaceApi,
+  loadCachedList,
+  saveCachedList,
+  SessionExpiredError,
+  type WorkspaceInfo,
+} from './api/workspaces.ts'
 import { authFromEnv } from './auth/config.ts'
 import type { AuthProvider, Session } from './auth/provider.ts'
 import { useSession } from './auth/useSession.ts'
@@ -7,7 +14,8 @@ import { SharePanel } from './components/SharePanel.tsx'
 import { SignIn } from './components/SignIn.tsx'
 import { WorkspacePicker } from './components/WorkspacePicker.tsx'
 import { WorkspaceView } from './components/WorkspaceView.tsx'
-import { relayUrlFromEnv, type SyncOptions } from './crdt/sync.ts'
+import { getSync } from './crdt/registry.ts'
+import { relayUrlFromEnv, type AccessChange, type SyncOptions } from './crdt/sync.ts'
 
 // Local-only mode (no VITE_SUPABASE_*): one workspace, no sign-in, exactly as before M4e. Against a relay with a
 // database but WITHOUT auth the id must be a UUID of an existing workspace: set VITE_WORKSPACE_ID
@@ -77,6 +85,11 @@ function SignedIn({ auth, session, relayUrl, syncOptions, fetchImpl }: {
   const [open, setOpen] = useState<WorkspaceInfo | null>(null)
   const [expired, setExpired] = useState(false)
   const [sharing, setSharing] = useState(false)
+  const [notice, setNotice] = useState<string | null>(null)
+  const openRef = useRef<WorkspaceInfo | null>(null)
+  useLayoutEffect(() => {
+    openRef.current = open
+  })
   // The REST client reads the token through a ref, so a refreshed token is used without rebuilding it.
   const tokenRef = useRef(session.accessToken)
   useLayoutEffect(() => {
@@ -101,6 +114,42 @@ function SignedIn({ auth, session, relayUrl, syncOptions, fetchImpl }: {
     [auth, relayUrl, fetchImpl],
   )
 
+  // The relay closed our connection because the owner removed us or changed our role.
+  const onAccessChange = useCallback(
+    (change: AccessChange) => {
+      const cur = openRef.current
+      if (!cur || !api) return
+      const leave = (message: string) => {
+        saveCachedList(loadCachedList(session.userId).filter((w) => w.id !== cur.id), session.userId)
+        setNotice(message)
+        setSharing(false)
+        setOpen(null)
+      }
+      const gone = `Your access to "${cur.title}" was removed by its owner. Your copy stays on this device.`
+      if (change === 'removed') return leave(gone)
+      // Role changed: ask the relay what it is now, then open the workspace again under that role.
+      api
+        .list()
+        .then((list) => {
+          if (openRef.current?.id !== cur.id) return // the person already went elsewhere
+          const now = list.find((w) => w.id === cur.id)
+          if (!now) return leave(gone)
+          saveCachedList(list, session.userId)
+          setOpen(now) // the view flips read-only on or off with the new role
+          // The registry keeps this workspace's sync for a moment after a remount, so reconnect the one that is
+          // there (it is parked after the relay's 4402) instead of relying on a rebuild.
+          getSync(cur.id)?.retry()
+        })
+        .catch((err: unknown) => {
+          if (err instanceof SessionExpiredError) return onSessionExpired()
+          if (openRef.current?.id === cur.id) {
+            leave(`Your role in "${cur.title}" changed. Open it again once you are online to see the new role.`)
+          }
+        })
+    },
+    [api, session.userId, onSessionExpired],
+  )
+
   const account = (
     <>
       <span className="muted" title="Signed in">{session.email ?? 'Signed in'}</span>
@@ -123,6 +172,11 @@ function SignedIn({ auth, session, relayUrl, syncOptions, fetchImpl }: {
   if (!open) {
     return (
       <Shell trailing={account}>
+        {notice && (
+          <p className="form-error" role="status">
+            {notice} <button type="button" className="btn-small" onClick={() => setNotice(null)}>Dismiss</button>
+          </p>
+        )}
         <WorkspacePicker api={api} userId={session.userId} onOpen={setOpen} onSessionExpired={onSessionExpired} />
       </Shell>
     )
@@ -131,12 +185,12 @@ function SignedIn({ auth, session, relayUrl, syncOptions, fetchImpl }: {
     <WorkspaceView
       key={open.id}
       workspaceId={open.id}
-      sync={{ ...(relayUrl ? { url: relayUrl } : {}), ...syncOptions }}
+      sync={{ ...(relayUrl ? { url: relayUrl } : {}), ...syncOptions, onAccessChange }}
       token={session.accessToken}
       readOnly={open.role === 'viewer'}
       leading={
         <>
-          <button type="button" className="btn-small" onClick={() => { setOpen(null); setSharing(false) }}>← Workspaces</button>
+          <button type="button" className="btn-small" onClick={() => { setOpen(null); setSharing(false); setNotice(null) }}>← Workspaces</button>
           <span className="ws-title">{open.title}</span>
           <button type="button" className="btn-small" aria-expanded={sharing} onClick={() => setSharing((v) => !v)}>People</button>
         </>

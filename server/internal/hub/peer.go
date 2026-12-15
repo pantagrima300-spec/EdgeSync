@@ -38,6 +38,8 @@ type peer struct {
 	// viewer peers may read and show presence but never write: the room drops their updates.
 	// Set once in ServeAs before the peer joins, read-only afterwards.
 	viewer bool
+	// user is the authenticated user id ("" when authentication is off). Set once before joining.
+	user string
 
 	dead          atomic.Bool // set by kick: the room stops sending to this peer
 	unknownFrames int         // reader goroutine only

@@ -210,6 +210,7 @@ type healthResponse struct {
 	Pending        int64  `json:"pending_updates"`
 	ViewerWrites   int64  `json:"viewer_writes_dropped"`
 	Auth           string `json:"auth"`
+	Revoked        int64  `json:"revoked_connections"`
 	Barriers       int64  `json:"compaction_requests"`
 	Compactions    int64  `json:"compactions"`
 }
@@ -222,7 +223,7 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 		Kicks: st.Kicks, Rejected: st.Rejected, Duplicates: st.Duplicates,
 		Persistence: "off", Persisted: st.Persisted, PersistErrors: st.PersistErrors,
 		PersistDropped: st.PersistDropped, Pending: st.Pending,
-		Barriers: st.Barriers, Compactions: st.Compactions, ViewerWrites: st.ViewerWrites, Auth: "off",
+		Barriers: st.Barriers, Compactions: st.Compactions, ViewerWrites: st.ViewerWrites, Revoked: st.Revoked, Auth: "off",
 	}
 	if s.cfg.Auth != nil {
 		resp.Auth = "on"
@@ -268,6 +269,13 @@ func (s *Server) Run(ctx context.Context, ln net.Listener) error {
 	}
 	serveErr := make(chan error, 1)
 	go func() { serveErr <- srv.Serve(ln) }()
+
+	if _, ok := s.cfg.Directory.(RoleLister); ok && s.cfg.Auth != nil && s.cfg.SweepInterval > 0 {
+		sweepCtx, stopSweep := context.WithCancel(ctx)
+		swept := make(chan struct{})
+		go func() { defer close(swept); s.sweepLoop(sweepCtx, s.cfg.SweepInterval) }()
+		defer func() { stopSweep(); <-swept }()
+	}
 
 	select {
 	case err := <-serveErr:

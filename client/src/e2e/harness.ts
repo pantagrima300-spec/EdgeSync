@@ -54,6 +54,7 @@ export interface Health {
   compaction_requests: number
   compactions: number
   viewer_writes_dropped: number
+  revoked_connections: number
   auth: 'on' | 'off'
 }
 

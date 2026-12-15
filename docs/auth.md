@@ -109,18 +109,25 @@ change a role, remove a member and withdraw an invite. Everyone else sees the li
 1. The owner enters an address and a role. The relay stores a pending invite (lower-cased).
 2. When someone signs in with a token whose email is verified and equals that address, the relay turns the invite
    into a membership the next time they list their workspaces (or open the workspace directly).
-3. Removing a member or changing a role changes the database at once; a connection that is already open keeps its
-   old rights until it reconnects or its token expires (no live revocation).
+3. Removing a member or changing a role changes the database at once, and the relay then acts on that person's
+   open connections: removal closes them (4403; the app shows "Your access to ... was removed" and goes back to the
+   list, keeping the offline copy), a change between viewer and editor closes them (4402; the app re-reads its role,
+   flips read-only on or off and reconnects). A background sweep (`-revoke-sweep`, default 1 minute) re-checks
+   everyone connected against the database as a backstop for races and for edits made directly in SQL.
 
-Endpoints and rules: docs/protocol.md "Sharing". What was checked: unit and integration tests, 15 mutation checks,
-and an end-to-end run on the real relay and Postgres (invite, claim, editor write, demotion, removal) with
+Endpoints and rules: docs/protocol.md "Sharing" and "Live revocation". What was checked: unit and integration tests,
+31 mutation checks across sharing (14) and revocation (17), and end-to-end runs on the real relay and Postgres (invite, claim,
+editor write, demotion, removal, live close within seconds, sweep on and off) with
 locally signed tokens. Not checked: a real provider's email claim, two real browsers.
 
 ## Known limits
 
 - Sign-out does **not** delete the workspace copies stored on this device (that data is yours and is how offline
   works). On a shared computer, clear site data too.
-- Role changes and removed members take effect when the socket next connects or the token expires, not instantly.
+- Revocation covers workspace access only: a removed person keeps their account and token, and a copy of the workspace
+  already stored on their device stays there (that is how offline-first works). It is per relay process.
+- If the relay cannot be reached when a role changes, the app returns to the list with a notice instead of guessing the
+  new role.
 - Invitations send no email: the owner tells the person to sign in with that address. Ownership cannot be transferred, and a person cannot leave a workspace themselves (the owner removes them).
 - Invite claiming relies on the identity provider putting a **verified** `email` claim in the access token. That is **not verified against a real provider** (tests sign tokens locally). If a provider omits it, invites are never claimed (safe, but the feature then does nothing).
 - Email + password only; no OAuth providers, password reset, or sign-up screen.

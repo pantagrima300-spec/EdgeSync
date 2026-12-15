@@ -59,6 +59,78 @@ func (h *Hub) StoreHealth(ctx context.Context) error {
 	return h.cfg.Store.Ping(ctx)
 }
 
+// Revoke applies a change of access to the live connections of one user in one workspace. role is the
+// user's role NOW: "" means removed, which kicks every connection of theirs with CloseAccessRemoved; a
+// role that changes what the connection may do (viewer vs writer) closes it with CloseRoleChanged so the
+// client reconnects under the right rights; an unchanged role does nothing. It returns how many
+// connections it closed. Call it AFTER the database change is committed. It never blocks on a stuck room:
+// it gives up when ctx ends.
+func (h *Hub) Revoke(ctx context.Context, workspaceID, userID, role string) int {
+	if userID == "" {
+		return 0
+	}
+	h.mu.Lock()
+	r := h.rooms[workspaceID]
+	h.mu.Unlock()
+	if r == nil {
+		return 0
+	}
+	req := &revokeReq{user: userID, role: role, reply: make(chan int, 1)}
+	select {
+	case r.events <- event{kind: evRevoke, revoke: req}:
+	case <-r.done:
+		return 0
+	case <-ctx.Done():
+		return 0
+	}
+	select {
+	case n := <-req.reply:
+		return n
+	case <-r.done:
+		return 0
+	case <-ctx.Done():
+		return 0
+	}
+}
+
+// LiveRooms lists the workspaces that currently have a room.
+func (h *Hub) LiveRooms() []string {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	ids := make([]string, 0, len(h.rooms))
+	for id := range h.rooms {
+		ids = append(ids, id)
+	}
+	return ids
+}
+
+// Occupants returns the distinct authenticated users connected to a workspace right now. A room that is gone
+// or does not answer in time yields nil.
+func (h *Hub) Occupants(ctx context.Context, workspaceID string) []string {
+	h.mu.Lock()
+	r := h.rooms[workspaceID]
+	h.mu.Unlock()
+	if r == nil {
+		return nil
+	}
+	reply := make(chan []string, 1)
+	select {
+	case r.events <- event{kind: evOccupants, occupants: reply}:
+	case <-r.done:
+		return nil
+	case <-ctx.Done():
+		return nil
+	}
+	select {
+	case u := <-reply:
+		return u
+	case <-r.done:
+		return nil
+	case <-ctx.Done():
+		return nil
+	}
+}
+
 // Stats returns a snapshot of the hub's counters.
 func (h *Hub) Stats() StatsSnapshot { return h.stats.snapshot() }
 
@@ -82,6 +154,9 @@ type Access struct {
 	// Expires, when set, closes the connection with CloseTokenExpired at that instant: a socket must
 	// not outlive the token that authorized it.
 	Expires time.Time
+	// UserID identifies the person, so Revoke can find their connections. "" (unauthenticated mode)
+	// is never matched by Revoke.
+	UserID string
 }
 
 // ServeAs is Serve for an authenticated connection.
@@ -99,6 +174,7 @@ func (h *Hub) ServeAs(ctx context.Context, workspaceID string, conn Conn, acc Ac
 	p := newPeer(ctx, conn, &h.cfg, &h.stats)
 	defer p.cancel(nil)
 	p.viewer = acc.Role == RoleViewer
+	p.user = acc.UserID
 	if !acc.Expires.IsZero() {
 		expiry := time.AfterFunc(time.Until(acc.Expires), func() { p.kick(CloseTokenExpired, "token expired") })
 		defer expiry.Stop()

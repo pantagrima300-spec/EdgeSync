@@ -42,6 +42,20 @@ func (d *memDir) Role(_ context.Context, ws, user string) (string, error) {
 	defer d.mu.Unlock()
 	return d.roles[ws+"/"+user], d.err
 }
+
+// Roles makes memDir a RoleLister, like the real directory.
+func (d *memDir) Roles(_ context.Context, ws string, users []string) (map[string]string, error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.err != nil {
+		return nil, d.err
+	}
+	out := map[string]string{}
+	for _, u := range users {
+		out[u] = d.roles[ws+"/"+u]
+	}
+	return out, nil
+}
 func (d *memDir) CreateWorkspace(_ context.Context, owner, title string) (string, error) {
 	d.mu.Lock()
 	defer d.mu.Unlock()

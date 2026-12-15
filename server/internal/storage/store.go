@@ -17,6 +17,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 	"unicode/utf8"
 
@@ -360,6 +361,45 @@ func (s *Store) Role(ctx context.Context, workspaceID, userID string) (string, e
 		return "", fmt.Errorf("storage: look up role: %w", err)
 	}
 	return role, nil
+}
+
+// Roles returns the role of each listed user in one workspace with a single query, using the same rules as
+// Role (a membership row, else ownership of the workspace, else ""). A user without access, and every user of
+// a workspace that no longer exists, maps to "". All ids must be UUIDs.
+func (s *Store) Roles(ctx context.Context, workspaceID string, userIDs []string) (map[string]string, error) {
+	out := make(map[string]string, len(userIDs))
+	for _, u := range userIDs {
+		out[u] = ""
+	}
+	if len(userIDs) == 0 {
+		return out, nil
+	}
+	rows, err := s.pool.Query(ctx, `
+		select u::text, coalesce(
+		    (select m.role from workspace_members m where m.workspace_id = w.id and m.user_id = u),
+		    case when w.owner_id = u then 'owner' end,
+		    '')
+		  from workspaces w, unnest($2::uuid[]) as u
+		 where w.id = $1::uuid`, workspaceID, userIDs)
+	if err != nil {
+		return nil, fmt.Errorf("storage: look up roles: %w", err)
+	}
+	defer rows.Close()
+	byLower := make(map[string]string, len(userIDs))
+	for rows.Next() {
+		var u, role string
+		if err := rows.Scan(&u, &role); err != nil {
+			return nil, fmt.Errorf("storage: scan role: %w", err)
+		}
+		byLower[u] = role
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("storage: read roles: %w", err)
+	}
+	for _, u := range userIDs {
+		out[u] = byLower[strings.ToLower(u)]
+	}
+	return out, nil
 }
 
 // CreateWorkspace creates a workspace owned by ownerID, with the owner's membership row, in one

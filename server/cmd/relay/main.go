@@ -161,6 +161,7 @@ func parseConfig(args []string, getenv func(string) string, out io.Writer) (opti
 	fs.StringVar(&jwksURL, "jwks-url", "", "URL of the identity provider's public keys (RS256/ES256 tokens); turns authentication on. The HS256 secret is read from EDGESYNC_JWT_SECRET only: a flag would be visible in the process list")
 	fs.StringVar(&jwtIssuer, "jwt-issuer", "", "required token issuer (the `iss` claim), e.g. https://<project>.supabase.co/auth/v1")
 	fs.BoolVar(&insecure, "insecure", false, "allow a database-backed relay WITHOUT authentication on a non-loopback address (local experiments only)")
+	fs.DurationVar(&cfg.SweepInterval, "revoke-sweep", time.Minute, "how often connected users' access is re-checked against the database (0 disables; needs authentication)")
 	fs.DurationVar(&retain, "retain-retired", 24*time.Hour, "how long compacted log rows are kept before they are purged")
 	fs.DurationVar(&purgeEvery, "purge-interval", time.Hour, "how often retired rows are purged (0 disables)")
 

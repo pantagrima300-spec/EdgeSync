@@ -33,6 +33,10 @@ type Config struct {
 	Directory Directory
 	// Sharing, when set (it needs Auth), adds the member and invite routes and claims invites at sign-in.
 	Sharing Sharing
+	// SweepInterval is how often the relay re-checks the roles of everyone connected and closes connections
+	// whose access is gone or changed (a backstop for changes made outside the API and for races). 0 = off.
+	// Needs Directory to implement RoleLister.
+	SweepInterval time.Duration
 
 	Hub hub.Config
 }
@@ -75,6 +79,9 @@ func (c *Config) Validate() error {
 	}
 	if c.Auth != nil && c.Directory == nil {
 		return fmt.Errorf("authentication needs a directory of workspace members")
+	}
+	if c.SweepInterval < 0 {
+		return fmt.Errorf("revoke-sweep must not be negative")
 	}
 	if c.Sharing != nil && c.Auth == nil {
 		return fmt.Errorf("sharing needs authentication")

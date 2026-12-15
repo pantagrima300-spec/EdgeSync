@@ -119,6 +119,16 @@ func readJSON(w http.ResponseWriter, r *http.Request, v any) bool {
 	return true
 }
 
+// revoke tells the hub that a user's access changed, AFTER the database change committed, so a connection
+// that reconnects at once is judged by the new state. It is best effort: the periodic sweep is the backstop.
+func (s *Server) revoke(ctx context.Context, workspaceID, userID, role string) {
+	rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
+	defer cancel()
+	if n := s.hub.Revoke(rctx, workspaceID, userID, role); n > 0 {
+		s.log.Info("closed connections after an access change", "workspace", workspaceID, "closed", n)
+	}
+}
+
 // handleListMembers: GET /api/workspaces/{id}/members -> {members, invites}. Any member may list the
 // members; only the owner sees the pending invites (they hold other people's email addresses).
 func (s *Server) handleListMembers(w http.ResponseWriter, r *http.Request) {
@@ -197,6 +207,7 @@ func (s *Server) handleSetRole(w http.ResponseWriter, r *http.Request) {
 		s.sharingError(w, err, "changing a role")
 		return
 	}
+	s.revoke(r.Context(), ws, r.PathValue("userId"), req.Role)
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -213,5 +224,6 @@ func (s *Server) handleRemoveMember(w http.ResponseWriter, r *http.Request) {
 		s.sharingError(w, err, "removing a member")
 		return
 	}
+	s.revoke(r.Context(), ws, r.PathValue("userId"), "")
 	w.WriteHeader(http.StatusNoContent)
 }

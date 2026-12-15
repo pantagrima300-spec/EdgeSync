@@ -203,3 +203,45 @@ func TestDeletingAWorkspaceDeletesItsInvites(t *testing.T) {
 		t.Fatalf("%d orphan invites", n)
 	}
 }
+
+func TestRolesAnswersForManyUsersInOneCallWithTheSameRulesAsRole(t *testing.T) {
+	st := testStore(t)
+	ctx := context.Background()
+	owner, ed, vw, stranger, hand := newUser(t), newUser(t), newUser(t), newUser(t), newUser(t)
+	ws, _ := st.CreateWorkspace(ctx, owner, "roles")
+	addMember(t, ws, ed, "editor")
+	addMember(t, ws, vw, "viewer")
+	// A workspace seeded by hand: its owner has no membership row but is still the owner.
+	var seeded string
+	if err := rawPool(t).QueryRow(ctx, `insert into workspaces (owner_id, title) values ($1::uuid, 'seeded') returning id::text`, hand).Scan(&seeded); err != nil {
+		t.Fatal(err)
+	}
+
+	got, err := st.Roles(ctx, ws, []string{owner, ed, vw, stranger, strings.ToUpper(ed)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]string{owner: "owner", ed: "editor", vw: "viewer", stranger: "", strings.ToUpper(ed): "editor"}
+	for u, r := range want {
+		if got[u] != r {
+			t.Errorf("role of %s = %q, want %q", u, got[u], r)
+		}
+	}
+	if h, _ := st.Roles(ctx, seeded, []string{hand}); h[hand] != "owner" {
+		t.Errorf("owner without a membership row: %q, want owner", h[hand])
+	}
+	// Deleted workspace: everyone maps to "" (their connections must close), and an empty list is fine.
+	if _, err := rawPool(t).Exec(ctx, `delete from workspaces where id = $1::uuid`, ws); err != nil {
+		t.Fatal(err)
+	}
+	if g, err := st.Roles(ctx, ws, []string{owner, ed}); err != nil || g[owner] != "" || g[ed] != "" {
+		t.Errorf("deleted workspace: %v, %v", g, err)
+	}
+	if g, err := st.Roles(ctx, seeded, nil); err != nil || len(g) != 0 {
+		t.Errorf("empty list: %v, %v", g, err)
+	}
+	// A non-UUID is an error (the caller filters), never a silent "no access".
+	if _, err := st.Roles(ctx, seeded, []string{"nope"}); err == nil {
+		t.Error("a non-UUID user id was accepted")
+	}
+}

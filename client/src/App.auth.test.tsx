@@ -12,6 +12,7 @@ import { addTask } from './crdt/tasks.ts'
 
 class FakeWS {
   static urls: string[] = []
+  static instances: FakeWS[] = []
   static OPEN = 1
   static CLOSED = 3
   static CONNECTING = 0
@@ -24,6 +25,7 @@ class FakeWS {
   onmessage: unknown = null
   constructor(url: string | URL) {
     FakeWS.urls.push(String(url))
+    FakeWS.instances.push(this)
   }
   close() {}
   send() {}
@@ -103,6 +105,7 @@ function mount(auth: AuthProvider | null, fetchImpl: typeof fetch) {
 
 beforeEach(() => {
   FakeWS.urls = []
+  FakeWS.instances = []
   localStorage.clear()
 })
 afterEach(async () => {
@@ -326,5 +329,104 @@ describe('sharing from the app', () => {
     await screen.findByRole('list', { name: 'Members' })
     expect(screen.queryByRole('button', { name: 'Invite' })).toBeNull()
     expect(screen.queryByRole('button', { name: 'Remove' })).toBeNull()
+  })
+})
+
+describe('when the relay changes our access while a workspace is open', () => {
+  const closeLatest = (code: number) => {
+    const ws = FakeWS.instances[FakeWS.instances.length - 1]
+    act(() => {
+      ;(ws.onclose as (e: { code: number; reason: string; wasClean: boolean }) => void)({ code, reason: 'x', wasClean: true })
+    })
+  }
+
+  it('leaves the workspace with a clear notice when the owner removes us (4403), and stops offering it', async () => {
+    let list: unknown[] = [A, V]
+    const { provider } = fakeAuth(session('tok-1'))
+    mount(provider, stubFetch((req) => (req.path === '/api/workspaces' ? jsonRes(200, { workspaces: list }) : jsonRes(404, 'nope'))).impl)
+    fireEvent.click(await screen.findByText('Team board'))
+    await screen.findByLabelText('Add task to To Do')
+    await waitFor(() => expect(FakeWS.instances.length).toBeGreaterThan(0))
+
+    list = [V] // what the relay now says
+    closeLatest(4403)
+    await screen.findByText(/Your access to "Team board" was removed/)
+    await screen.findByText('Shared read-only') // back on the picker
+    expect(screen.queryByText('Team board')).toBeNull()
+    expect(JSON.parse(localStorage.getItem('edgesync.workspaces.user-1') ?? '[]').map((w: { id: string }) => w.id)).not.toContain(A.id)
+
+    fireEvent.click(screen.getByRole('button', { name: 'Dismiss' }))
+    expect(screen.queryByText(/was removed/)).toBeNull()
+  })
+
+  it('does not offer a removed workspace from the offline cache when the relay cannot be reached afterwards', async () => {
+    let down = false
+    const { provider } = fakeAuth(session('tok-1'))
+    mount(
+      provider,
+      stubFetch((req) => {
+        if (down) throw new TypeError('Failed to fetch')
+        return req.path === '/api/workspaces' ? jsonRes(200, { workspaces: [A, V] }) : jsonRes(404, 'nope')
+      }).impl,
+    )
+    fireEvent.click(await screen.findByText('Team board'))
+    await screen.findByLabelText('Add task to To Do')
+    await waitFor(() => expect(FakeWS.instances.length).toBeGreaterThan(0))
+
+    down = true
+    closeLatest(4403)
+    await screen.findByText(/Your access to "Team board" was removed/)
+    await screen.findByText('Shared read-only') // still listed from the cache
+    expect(screen.queryByText('Team board', { selector: '.picker-item *, .picker-item' })).toBeNull()
+  })
+
+  it('re-reads the role after a role change (4402) and reopens the workspace read-only on a new connection', async () => {
+    let role = 'editor'
+    const { provider } = fakeAuth(session('tok-1'))
+    mount(provider, stubFetch((req) => (req.path === '/api/workspaces' ? jsonRes(200, { workspaces: [{ ...A, role }] }) : jsonRes(404, 'nope'))).impl)
+    fireEvent.click(await screen.findByText('Team board'))
+    const input = await screen.findByLabelText('Add task to To Do')
+    expect((input as HTMLInputElement).disabled).toBe(false)
+    await waitFor(() => expect(FakeWS.instances.length).toBeGreaterThan(0))
+    const before = FakeWS.instances.length
+
+    role = 'viewer'
+    closeLatest(4402)
+    await waitFor(() => expect((screen.getByLabelText('Add task to To Do') as HTMLInputElement).disabled).toBe(true))
+    expect(screen.getByText('Read only (viewer)')).toBeTruthy()
+    await waitFor(() => expect(FakeWS.instances.length).toBeGreaterThan(before)) // a fresh connection under the new role
+  })
+
+  it('goes back to the list with a notice when the role changed but the relay cannot be asked', async () => {
+    let offline = false
+    const { provider } = fakeAuth(session('tok-1'))
+    mount(
+      provider,
+      stubFetch((req) => {
+        if (offline) throw new TypeError('Failed to fetch')
+        return req.path === '/api/workspaces' ? jsonRes(200, { workspaces: [A] }) : jsonRes(404, 'nope')
+      }).impl,
+    )
+    fireEvent.click(await screen.findByText('Team board'))
+    await screen.findByLabelText('Add task to To Do')
+    await waitFor(() => expect(FakeWS.instances.length).toBeGreaterThan(0))
+    offline = true
+    closeLatest(4402)
+    await screen.findByText(/Your role in "Team board" changed/)
+  })
+
+  it('ignores an access change that arrives after the person already left the workspace', async () => {
+    const { provider } = fakeAuth(session('tok-1'))
+    mount(provider, stubFetch(listOK).impl)
+    fireEvent.click(await screen.findByText('Team board'))
+    await screen.findByLabelText('Add task to To Do')
+    await waitFor(() => expect(FakeWS.instances.length).toBeGreaterThan(0))
+    const ws = FakeWS.instances[FakeWS.instances.length - 1]
+    fireEvent.click(screen.getByRole('button', { name: /Workspaces/ }))
+    await screen.findByText('Shared read-only')
+    act(() => {
+      ;(ws.onclose as (e: { code: number; reason: string; wasClean: boolean }) => void)?.({ code: 4403, reason: 'x', wasClean: true })
+    })
+    expect(screen.queryByText(/was removed/)).toBeNull()
   })
 })

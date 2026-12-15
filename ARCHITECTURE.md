@@ -77,7 +77,8 @@ measured and recorded in `docs/benchmarks.md` with the test environment.
 | M4e client sign-in (Supabase SDK behind an interface), workspace list over REST, token refresh, read-only viewers, offline list cache | done; tested with a fake provider and locally signed tokens, NOT against a real Supabase project (docs/auth.md) |
 | M4f containers, compose, README | images built and run with Podman and checked (non-root, read-only fs, no secrets in layers, data survives a relay container re-create); `podman compose` (Docker Compose v5.8.1 as provider) brought the stack up, passed `stack.ps1 smoke`, and kept data across `down`/`up`; not run with Docker itself |
 | M5 load test, benchmarks | done: generator (`server/cmd/loadtest`), 14 scenarios x 1-3 runs, Go micro-benchmarks, results in `loadtest/`; single laptop, synthetic payloads, no failure point found up to 10,000 peers |
-| M6 sharing: invite by email, claim on verified sign-in, roles, remove, People panel | done; unit, integration (Postgres), 15 mutation checks and an end-to-end run with locally signed tokens; the verified-email claim of a real identity provider and two real browsers are NOT checked |
+| M6 sharing: invite by email, claim on verified sign-in, roles, remove, People panel | done; unit, integration (Postgres), 14 mutation checks and an end-to-end run with locally signed tokens; the verified-email claim of a real identity provider and two real browsers are NOT checked |
+| M6b live revocation: removal (4403) and role change (4402) close open connections at once; periodic sweep as backstop | done; hub/server/storage/client tests, 17 mutation checks, e2e on the real relay and Postgres; per relay process only |
 
 Database tests run against a throwaway Postgres (see `scripts/dev-db.ps1`); containers are
 verified with Podman, not Docker. No Supabase project exists yet: real sign-in is unverified (see docs/auth.md).

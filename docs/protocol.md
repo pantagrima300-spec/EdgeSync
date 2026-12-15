@@ -140,6 +140,23 @@ broadcast, not stored, counted in `viewer_writes_dropped`) and the connection st
 sent the relay's Step1 and is never asked for a snapshot. Dropping rather than disconnecting means an honest
 read-only client with local edits is not stuck in a reconnect loop; those edits stay on its device.
 
+**Live revocation (M6b):** when the owner removes a member or changes a role, the relay acts on that person's
+OPEN connections, not just the next one. After the database change commits, the REST handler calls `Hub.Revoke`,
+which runs inside the room's own goroutine:
+- removed -> every connection of that user in that workspace is closed with **4403** (terminal; `crdt/sync.ts`
+  shows `blocked`, calls `onAccessChange('removed')`, and the app returns to the list with a notice);
+- role changed in a way that matters (viewer <-> editor/owner) -> closed with **4402**; the app re-reads its role
+  from `GET /api/workspaces`, flips read-only on or off, and reconnects (`retry()`);
+- an unchanged effective role (editor -> owner, viewer -> viewer) closes nothing.
+User ids are compared case-insensitively (the database accepts either spelling of a UUID). Unauthenticated
+connections are never matched. `/healthz` reports `revoked_connections`.
+
+**Sweep (backstop):** every `-revoke-sweep` (default 1 m, 0 = off; needs authentication) the relay asks the
+database for the roles of everyone connected, one query per live room, and revokes any mismatch. It covers (a) a
+person admitted just before a removal committed who joins the room just after the revoke ran, and (b) changes made
+outside the API (SQL edits, a deleted workspace). A failed lookup skips that room until the next sweep: a database
+outage never closes anybody's connection.
+
 **Token lifetime:** a socket is closed with **4401** when its token's `exp` passes. y-websocket treats
 4400-4499 as terminal, and `crdt/sync.ts` shows `blocked` ("sign-in expired") until the app calls
 `setToken(fresh)` then `retry()`. A browser cannot see the HTTP status of a refused upgrade (it just sees a
@@ -158,8 +175,9 @@ one-time barrier token.
 - A non-member gets **404** (not 403) on these routes so the API does not confirm that a workspace exists; a member who is not the owner gets 403.
 - **Claiming:** an invite is converted into a membership when someone signs in with the same email and the token says the email is **verified** (top-level `email_verified: true` or `user_metadata.email_verified: true`; any other value, including the string "true", is not trusted). The relay checks at `GET /api/workspaces` and, for a non-member, at a WebSocket upgrade. Unverified or absent email claims nothing.
 
-**Not covered (documented limits):** membership changes and revoked users take effect at the next connect
-(bounded by token lifetime); no rate limiting; no email is sent for an invite; ownership cannot be transferred or shared;
+**Not covered (documented limits):** revocation is per relay process (one relay per database; several relays would need a
+pub/sub layer, though the sweep would still catch changes within its interval); the account and its token are not
+revoked, only workspace access; no rate limiting; no email is sent for an invite; ownership cannot be transferred or shared;
 **not verified against a real Supabase project** (tokens in the tests are signed locally).
 
 ## Limits (defaults; configurable by flag or `EDGESYNC_*` env)
