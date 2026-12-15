@@ -55,6 +55,38 @@ Please do these steps yourself, and **do not paste keys or secrets into chat or 
 If step 4 fails with the relay answering 401, look at the relay log (it logs why, never the token): the usual
 causes are a wrong issuer, an algorithm that does not match the configured key source, or an expired token.
 
+### Step 0: check the project's tokens with a script (recommended before the UI)
+
+`scripts/verify-supabase.ps1` signs in as your test user and checks that this relay accepts the real token. It
+prints PASS/FAIL lines only (never the token, password or keys), so the output is safe to share.
+
+1. Supabase dashboard: create a project; **Authentication > Providers > Email**: for the test user, turn off
+   "Confirm email" (or confirm the user by hand), then add the user under **Authentication > Users**.
+   Dashboard layouts change, so use the names above as hints, not exact paths.
+2. Project URL and **anon/public** key: **Project Settings > API** (the anon key is designed to be public;
+   do not use the `service_role` key anywhere in this project).
+3. Throwaway database: `.\scripts\dev-db.ps1 start`.
+4. In the same PowerShell window, set (do not paste values into chat):
+   `$env:SUPABASE_URL`, `$env:SUPABASE_ANON_KEY`, `$env:TEST_EMAIL`, optionally `$env:TEST_PASSWORD`
+   (you are asked with a hidden prompt otherwise). If the script says the project uses HS256, also set
+   `$env:EDGESYNC_JWT_SECRET`.
+5. `.\scripts\verify-supabase.ps1`, then share the output.
+
+What it checks: alg/issuer/audience/lifetime of the token; that the signing key is available (JWKS contains the
+token's `kid`, or the shared secret is set); a local relay accepts the token (list, create, WebSocket upgrade, a
+real two-client Yjs sync) and refuses a missing token, a tampered token and a wrong configured issuer.
+The script itself was tested only against a local fake issuer (`scripts/testing/fake-supabase.mjs`, HS256 and
+ES256 modes, plus wrong password, wrong secret, missing variables); that proves the script, not your project.
+
+### Verification status
+
+| Item | Status |
+|---|---|
+| Script logic against a fake issuer (HS256, ES256, failure cases) | run, passed |
+| Real Supabase token accepted by the relay | **not verified** |
+| Real `@supabase/supabase-js` sign-in, refresh and offline session in the UI | **not verified** |
+| Viewer role with a second real user | **not verified** |
+
 ## Running it in containers
 
 Once the values from the steps above are in the repo-root `.env` (copy `.env.example`; it is git-ignored):
