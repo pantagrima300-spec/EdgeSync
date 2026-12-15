@@ -119,3 +119,8 @@ Scenario names: `floor-100 A-100 A-400 B-500 B-1000 B-2000 B-5000 C-writers D-db
 (parameters are in the table at the top of `scripts/loadtest.ps1`). The generator itself
 (`server/cmd/loadtest`) can be pointed at any relay: `go run ./cmd/loadtest -help`.
 Run on a quiet machine: other load will distort the tail latencies first.
+
+## Memory per peer
+
+See [MEMORY.md](MEMORY.md): where the relay's memory goes at 1000-10000 peers (idle vs loaded, room size, GC
+settings), measured with the opt-in loopback-only `-pprof-addr` profiler and `scripts/memprofile.ps1`.

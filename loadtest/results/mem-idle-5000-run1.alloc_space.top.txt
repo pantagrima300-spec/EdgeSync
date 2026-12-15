@@ -1,0 +1,38 @@
+File: relay.exe
+Build ID: C:\Users\agrim\AppData\Local\Temp\edgesync-memprofile\relay.exe2026-12-15 21:29:17.7926254 +0530 IST
+Type: alloc_space
+Time: 2026-12-15 21:29:31 IST
+Showing nodes accounting for 150.53MB, 93.76% of 160.55MB total
+Dropped 54 nodes (cum <= 0.80MB)
+Showing top 30 nodes out of 102
+      flat  flat%   sum%        cum   cum%
+   31.68MB 19.73% 19.73%    34.68MB 21.60%  edgesync/server/internal/hub.newPeer
+   20.58MB 12.82% 32.55%    20.58MB 12.82%  bufio.NewReaderSize (inline)
+   18.07MB 11.25% 43.80%    18.07MB 11.25%  bufio.NewWriterSize (inline)
+   10.56MB  6.58% 50.38%    10.56MB  6.58%  edgesync/server/internal/hub.newRoom (inline)
+    8.13MB  5.07% 55.45%     8.13MB  5.07%  runtime.mallocgc
+    7.50MB  4.67% 60.12%        9MB  5.61%  context.(*cancelCtx).propagateCancel
+       6MB  3.74% 63.86%        6MB  3.74%  strings.(*Builder).Write
+       5MB  3.11% 66.97%        5MB  3.11%  time.newTimer
+       4MB  2.49% 69.46%        4MB  2.49%  context.(*cancelCtx).Done
+    3.50MB  2.18% 71.64%        7MB  4.36%  github.com/coder/websocket.newConn
+    3.50MB  2.18% 73.83%     4.50MB  2.80%  net/textproto.readMIMEHeader
+       3MB  1.87% 75.69%        3MB  1.87%  github.com/coder/websocket.newMu (inline)
+    2.50MB  1.56% 77.25%       12MB  7.48%  net/http.(*conn).readRequest
+       2MB  1.25% 78.50%     2.50MB  1.56%  internal/poll.(*FD).Accept
+       2MB  1.25% 79.74%        2MB  1.25%  net.newFD
+       2MB  1.25% 80.99%     2.50MB  1.56%  time.NewTicker
+       2MB  1.25% 82.24%        6MB  3.74%  context.withCancel (inline)
+       2MB  1.25% 83.48%        2MB  1.25%  net/http.Header.Clone (inline)
+       2MB  1.25% 84.73%        2MB  1.25%  net.IP.String
+    1.50MB  0.93% 85.66%     1.50MB  0.93%  net/http.(*Server).newConn
+    1.50MB  0.93% 86.60%     1.50MB  0.93%  net/url.parse
+    1.50MB  0.93% 87.53%     5.50MB  3.43%  context.AfterFunc
+    1.50MB  0.93% 88.46%    52.75MB 32.85%  edgesync/server/internal/hub.(*Hub).ServeAs
+    1.50MB  0.93% 89.40%   131.90MB 82.16%  net/http.(*conn).serve
+    1.50MB  0.93% 90.33%        7MB  4.36%  context.WithDeadlineCause
+    1.50MB  0.93% 91.27%     1.50MB  0.93%  net/textproto.canonicalMIMEHeaderKey
+       1MB  0.62% 91.89%        1MB  0.62%  net/textproto.MIMEHeader.Set (inline)
+       1MB  0.62% 92.51%        1MB  0.62%  sync.runtime_notifyListWait
+       1MB  0.62% 93.14%    69.25MB 43.13%  edgesync/server/internal/server.(*Server).handleWS
+       1MB  0.62% 93.76%        1MB  0.62%  internal/poll.init.func7

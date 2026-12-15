@@ -1,0 +1,38 @@
+File: relay.exe
+Build ID: C:\Users\agrim\AppData\Local\Temp\edgesync-memprofile\relay.exe2026-12-15 21:29:17.7926254 +0530 IST
+Type: inuse_space
+Time: 2026-12-15 21:29:31 IST
+Showing nodes accounting for 110.47MB, 80.64% of 136.98MB total
+Dropped 36 nodes (cum <= 0.68MB)
+Showing top 30 nodes out of 80
+      flat  flat%   sum%        cum   cum%
+    1.50MB  1.10%  1.10%   118.89MB 86.79%  net/http.(*conn).serve
+       1MB  0.73%  1.83%    66.25MB 48.36%  edgesync/server/internal/server.(*Server).handleWS
+         0     0%  1.83%    66.25MB 48.36%  net/http.(*ServeMux).ServeHTTP
+         0     0%  1.83%    66.25MB 48.36%  net/http.HandlerFunc.ServeHTTP
+         0     0%  1.83%    66.25MB 48.36%  net/http.serverHandler.ServeHTTP
+    1.50MB  1.10%  2.92%    52.25MB 38.14%  edgesync/server/internal/hub.(*Hub).ServeAs
+   31.68MB 23.13% 26.05%    34.68MB 25.32%  edgesync/server/internal/hub.newPeer
+         0     0% 26.05%    20.58MB 15.02%  bufio.NewReader (inline)
+   20.58MB 15.02% 41.07%    20.58MB 15.02%  bufio.NewReaderSize (inline)
+         0     0% 41.07%    20.58MB 15.02%  net/http.newBufioReader
+   18.07MB 13.19% 54.26%    18.07MB 13.19%  bufio.NewWriterSize (inline)
+         0     0% 54.26%    18.07MB 13.19%  net/http.newBufioWriterSize
+    2.50MB  1.83% 56.08%       12MB  8.76%  net/http.(*conn).readRequest
+         0     0% 56.08%    11.56MB  8.44%  edgesync/server/internal/hub.(*Hub).join
+         0     0% 56.08%       11MB  8.03%  github.com/coder/websocket.Accept (inline)
+         0     0% 56.08%       11MB  8.03%  github.com/coder/websocket.accept
+         0     0% 56.08%    10.56MB  7.71%  edgesync/server/internal/hub.(*Hub).getOrCreate
+   10.56MB  7.71% 63.79%    10.56MB  7.71%  edgesync/server/internal/hub.newRoom (inline)
+    0.50MB  0.37% 64.16%        8MB  5.84%  net/http.readRequestLimit
+    6.50MB  4.75% 68.91%        8MB  5.84%  context.(*cancelCtx).propagateCancel
+    7.08MB  5.17% 74.07%     7.08MB  5.17%  runtime.mallocgc
+    3.50MB  2.56% 76.63%        7MB  5.11%  github.com/coder/websocket.newConn
+         0     0% 76.63%     6.58MB  4.80%  runtime.newproc.func1
+         0     0% 76.63%     6.58MB  4.80%  runtime.newproc1
+         0     0% 76.63%     6.58MB  4.80%  runtime.systemstack
+         0     0% 76.63%     6.50MB  4.75%  runtime.newobject
+         0     0% 76.63%        6MB  4.38%  runtime.malg
+       2MB  1.46% 78.09%        6MB  4.38%  context.withCancel (inline)
+    3.50MB  2.56% 80.64%     4.50MB  3.29%  net/textproto.readMIMEHeader
+         0     0% 80.64%     4.50MB  3.29%  edgesync/server/internal/hub.(*peer).readLoop

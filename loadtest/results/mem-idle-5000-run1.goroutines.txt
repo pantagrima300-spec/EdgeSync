@@ -1,0 +1,111 @@
+goroutine profile: total 16009
+5000 @ 0x7ff7415f8b6a 0x7ff7415b8017 0x7ff7415f7cc5 0x7ff74165b7e7 0x7ff74165befd 0x7ff74165c31e 0x7ff74165cbdf 0x7ff7417064a5 0x7ff741710f65 0x7ff741650a53 0x7ff7417e7763 0x7ff7417e7e67 0x7ff7418a5a07 0x7ff7418a71e5 0x7ff7418a6845 0x7ff7418a7f6f 0x7ff7418a641e 0x7ff7418a6419 0x7ff7418c8033 0x7ff74189a534 0x7ff741899445 0x7ff7418c934c 0x7ff74186e269 0x7ff74186fdef 0x7ff74188d7ee 0x7ff74186c73c 0x7ff7415ffce1
+#	0x7ff7415f7cc4	internal/poll.runtime_pollWait+0x84				C:/Program Files/Go/src/runtime/netpoll.go:351
+#	0x7ff74165b7e6	internal/poll.(*pollDesc).wait+0x26				C:/Program Files/Go/src/internal/poll/fd_poll_runtime.go:84
+#	0x7ff74165befc	internal/poll.(*FD).waitIO+0x3c					C:/Program Files/Go/src/internal/poll/fd_windows.go:233
+#	0x7ff74165c31d	internal/poll.(*FD).execIO+0x27d				C:/Program Files/Go/src/internal/poll/fd_windows.go:310
+#	0x7ff74165cbde	internal/poll.(*FD).Read+0x21e					C:/Program Files/Go/src/internal/poll/fd_windows.go:611
+#	0x7ff7417064a4	net.(*netFD).Read+0x24						C:/Program Files/Go/src/net/fd_posix.go:68
+#	0x7ff741710f64	net.(*conn).Read+0x44						C:/Program Files/Go/src/net/net.go:196
+#	0x7ff741650a52	io.(*multiReader).Read+0x92					C:/Program Files/Go/src/io/multi.go:26
+#	0x7ff7417e7762	bufio.(*Reader).fill+0x102					C:/Program Files/Go/src/bufio/bufio.go:113
+#	0x7ff7417e7e66	bufio.(*Reader).ReadByte+0x26					C:/Program Files/Go/src/bufio/bufio.go:273
+#	0x7ff7418a5a06	github.com/coder/websocket.readFrameHeader+0x86			C:/Users/agrim/go/pkg/mod/github.com/coder/websocket@v1.8.16/frame.go:55
+#	0x7ff7418a71e4	github.com/coder/websocket.(*Conn).readFrameHeader+0x104	C:/Users/agrim/go/pkg/mod/github.com/coder/websocket@v1.8.16/read.go:267
+#	0x7ff7418a6844	github.com/coder/websocket.(*Conn).readLoop+0x64		C:/Users/agrim/go/pkg/mod/github.com/coder/websocket@v1.8.16/read.go:185
+#	0x7ff7418a7f6e	github.com/coder/websocket.(*Conn).reader+0x10e			C:/Users/agrim/go/pkg/mod/github.com/coder/websocket@v1.8.16/read.go:382
+#	0x7ff7418a641d	github.com/coder/websocket.(*Conn).Reader+0x1d			C:/Users/agrim/go/pkg/mod/github.com/coder/websocket@v1.8.16/read.go:36
+#	0x7ff7418a6418	github.com/coder/websocket.(*Conn).Read+0x18			C:/Users/agrim/go/pkg/mod/github.com/coder/websocket@v1.8.16/read.go:42
+#	0x7ff7418c8032	edgesync/server/internal/server.(*wsConn).Read+0xf2		C:/dev/edgesync/server/internal/server/conn.go:41
+#	0x7ff74189a533	edgesync/server/internal/hub.(*peer).readLoop+0x33		C:/dev/edgesync/server/internal/hub/peer.go:80
+#	0x7ff741899444	edgesync/server/internal/hub.(*Hub).ServeAs+0x604		C:/dev/edgesync/server/internal/hub/hub.go:209
+#	0x7ff7418c934b	edgesync/server/internal/server.(*Server).handleWS+0x6cb	C:/dev/edgesync/server/internal/server/server.go:151
+#	0x7ff74186e268	net/http.HandlerFunc.ServeHTTP+0x28				C:/Program Files/Go/src/net/http/server.go:2338
+#	0x7ff74186fdee	net/http.(*ServeMux).ServeHTTP+0x1ce				C:/Program Files/Go/src/net/http/server.go:2903
+#	0x7ff74188d7ed	net/http.serverHandler.ServeHTTP+0x8d				C:/Program Files/Go/src/net/http/server.go:3413
+#	0x7ff74186c73b	net/http.(*conn).serve+0x6db					C:/Program Files/Go/src/net/http/server.go:2137
+
+5000 @ 0x7ff7415f8b6a 0x7ff7415d2cb7 0x7ff74189a71e 0x7ff74189e767 0x7ff7415ffce1
+#	0x7ff74189a71d	edgesync/server/internal/hub.(*peer).writeLoop+0x9d	C:/dev/edgesync/server/internal/hub/peer.go:118
+#	0x7ff74189e766	edgesync/server/internal/hub.(*Hub).ServeAs.func2+0x46	C:/dev/edgesync/server/internal/hub/hub.go:206
+
+5000 @ 0x7ff7415f8b6a 0x7ff7415d2cb7 0x7ff7418c9c7a 0x7ff7418ceb33 0x7ff7415ffce1
+#	0x7ff7418c9c79	edgesync/server/internal/server.(*Server).pingLoop+0xd9		C:/dev/edgesync/server/internal/server/server.go:176
+#	0x7ff7418ceb32	edgesync/server/internal/server.(*Server).handleWS.func1+0x52	C:/dev/edgesync/server/internal/server/server.go:146
+
+1000 @ 0x7ff7415f8b6a 0x7ff7415d2cb7 0x7ff74189c5eb 0x7ff7415ffce1
+#	0x7ff74189c5ea	edgesync/server/internal/hub.(*room).run+0x30a	C:/dev/edgesync/server/internal/hub/room.go:173
+
+2 @ 0x7ff7415f8b6a 0x7ff7415b8017 0x7ff7415f7cc5 0x7ff74165b7e7 0x7ff74165befd 0x7ff74165c31e 0x7ff74165cbdf 0x7ff7417064a5 0x7ff741710f65 0x7ff741866ad0 0x7ff7417e7763 0x7ff7417e7892 0x7ff74186c893 0x7ff7415ffce1
+#	0x7ff7415f7cc4	internal/poll.runtime_pollWait+0x84	C:/Program Files/Go/src/runtime/netpoll.go:351
+#	0x7ff74165b7e6	internal/poll.(*pollDesc).wait+0x26	C:/Program Files/Go/src/internal/poll/fd_poll_runtime.go:84
+#	0x7ff74165befc	internal/poll.(*FD).waitIO+0x3c		C:/Program Files/Go/src/internal/poll/fd_windows.go:233
+#	0x7ff74165c31d	internal/poll.(*FD).execIO+0x27d	C:/Program Files/Go/src/internal/poll/fd_windows.go:310
+#	0x7ff74165cbde	internal/poll.(*FD).Read+0x21e		C:/Program Files/Go/src/internal/poll/fd_windows.go:611
+#	0x7ff7417064a4	net.(*netFD).Read+0x24			C:/Program Files/Go/src/net/fd_posix.go:68
+#	0x7ff741710f64	net.(*conn).Read+0x44			C:/Program Files/Go/src/net/net.go:196
+#	0x7ff741866acf	net/http.(*connReader).Read+0x14f	C:/Program Files/Go/src/net/http/server.go:856
+#	0x7ff7417e7762	bufio.(*Reader).fill+0x102		C:/Program Files/Go/src/bufio/bufio.go:113
+#	0x7ff7417e7891	bufio.(*Reader).Peek+0x51		C:/Program Files/Go/src/bufio/bufio.go:152
+#	0x7ff74186c892	net/http.(*conn).serve+0x832		C:/Program Files/Go/src/net/http/server.go:2173
+
+1 @ 0x7ff74158b8d1 0x7ff7415fa6f8 0x7ff741722673 0x7ff7415ffce1
+#	0x7ff7415fa6f7	os/signal.signal_recv+0x97	C:/Program Files/Go/src/runtime/sigqueue.go:152
+#	0x7ff741722672	os/signal.loop+0x12		C:/Program Files/Go/src/os/signal/signal_unix.go:23
+
+1 @ 0x7ff7415b4b51 0x7ff7415f78bd 0x7ff7418e5fb1 0x7ff7418e5c85 0x7ff7418e2be9 0x7ff7418fcc74 0x7ff7418fd6bc 0x7ff74186e269 0x7ff74186fdef 0x7ff74188d7ee 0x7ff74186c73c 0x7ff7415ffce1
+#	0x7ff7418e5fb0	runtime/pprof.writeRuntimeProfile+0xb0	C:/Program Files/Go/src/runtime/pprof/pprof.go:848
+#	0x7ff7418e5c84	runtime/pprof.writeGoroutine+0x44	C:/Program Files/Go/src/runtime/pprof/pprof.go:781
+#	0x7ff7418e2be8	runtime/pprof.(*Profile).WriteTo+0x148	C:/Program Files/Go/src/runtime/pprof/pprof.go:405
+#	0x7ff7418fcc73	net/http/pprof.handler.ServeHTTP+0x553	C:/Program Files/Go/src/net/http/pprof/pprof.go:272
+#	0x7ff7418fd6bb	net/http/pprof.Index+0xdb		C:/Program Files/Go/src/net/http/pprof/pprof.go:391
+#	0x7ff74186e268	net/http.HandlerFunc.ServeHTTP+0x28	C:/Program Files/Go/src/net/http/server.go:2338
+#	0x7ff74186fdee	net/http.(*ServeMux).ServeHTTP+0x1ce	C:/Program Files/Go/src/net/http/server.go:2903
+#	0x7ff74188d7ed	net/http.serverHandler.ServeHTTP+0x8d	C:/Program Files/Go/src/net/http/server.go:3413
+#	0x7ff74186c73b	net/http.(*conn).serve+0x6db		C:/Program Files/Go/src/net/http/server.go:2137
+
+1 @ 0x7ff7415f8b6a 0x7ff7415b8017 0x7ff7415f7cc5 0x7ff74165b7e7 0x7ff74165befd 0x7ff74165c31e 0x7ff74165cbdf 0x7ff7417064a5 0x7ff741710f65 0x7ff7418666b2 0x7ff7415ffce1
+#	0x7ff7415f7cc4	internal/poll.runtime_pollWait+0x84		C:/Program Files/Go/src/runtime/netpoll.go:351
+#	0x7ff74165b7e6	internal/poll.(*pollDesc).wait+0x26		C:/Program Files/Go/src/internal/poll/fd_poll_runtime.go:84
+#	0x7ff74165befc	internal/poll.(*FD).waitIO+0x3c			C:/Program Files/Go/src/internal/poll/fd_windows.go:233
+#	0x7ff74165c31d	internal/poll.(*FD).execIO+0x27d		C:/Program Files/Go/src/internal/poll/fd_windows.go:310
+#	0x7ff74165cbde	internal/poll.(*FD).Read+0x21e			C:/Program Files/Go/src/internal/poll/fd_windows.go:611
+#	0x7ff7417064a4	net.(*netFD).Read+0x24				C:/Program Files/Go/src/net/fd_posix.go:68
+#	0x7ff741710f64	net.(*conn).Read+0x44				C:/Program Files/Go/src/net/net.go:196
+#	0x7ff7418666b1	net/http.(*connReader).backgroundRead+0x31	C:/Program Files/Go/src/net/http/server.go:746
+
+1 @ 0x7ff7415f8b6a 0x7ff7415b8017 0x7ff7415f7cc5 0x7ff74165b7e7 0x7ff74165befd 0x7ff74165c31e 0x7ff74165df45 0x7ff74165e1cd 0x7ff7417075ab 0x7ff741717fdb 0x7ff741717330 0x7ff741871639 0x7ff7418ced08 0x7ff7415ffce1
+#	0x7ff7415f7cc4	internal/poll.runtime_pollWait+0x84				C:/Program Files/Go/src/runtime/netpoll.go:351
+#	0x7ff74165b7e6	internal/poll.(*pollDesc).wait+0x26				C:/Program Files/Go/src/internal/poll/fd_poll_runtime.go:84
+#	0x7ff74165befc	internal/poll.(*FD).waitIO+0x3c					C:/Program Files/Go/src/internal/poll/fd_windows.go:233
+#	0x7ff74165c31d	internal/poll.(*FD).execIO+0x27d				C:/Program Files/Go/src/internal/poll/fd_windows.go:310
+#	0x7ff74165df44	internal/poll.(*FD).acceptOne+0x84				C:/Program Files/Go/src/internal/poll/fd_windows.go:1111
+#	0x7ff74165e1cc	internal/poll.(*FD).Accept+0x18c				C:/Program Files/Go/src/internal/poll/fd_windows.go:1146
+#	0x7ff7417075aa	net.(*netFD).accept+0x4a					C:/Program Files/Go/src/net/fd_windows.go:201
+#	0x7ff741717fda	net.(*TCPListener).accept+0x1a					C:/Program Files/Go/src/net/tcpsock_posix.go:159
+#	0x7ff74171732f	net.(*TCPListener).Accept+0x2f					C:/Program Files/Go/src/net/tcpsock.go:387
+#	0x7ff741871638	net/http.(*Server).Serve+0x378					C:/Program Files/Go/src/net/http/server.go:3551
+#	0x7ff7418ced07	edgesync/server/internal/server.(*Server).Run.func1+0x27	C:/dev/edgesync/server/internal/server/server.go:271
+
+1 @ 0x7ff7415f8b6a 0x7ff7415b8017 0x7ff7415f7cc5 0x7ff74165b7e7 0x7ff74165befd 0x7ff74165c31e 0x7ff74165df45 0x7ff74165e1cd 0x7ff7417075ab 0x7ff741717fdb 0x7ff741717330 0x7ff741871639 0x7ff741a7ff93 0x7ff7415ffce1
+#	0x7ff7415f7cc4	internal/poll.runtime_pollWait+0x84	C:/Program Files/Go/src/runtime/netpoll.go:351
+#	0x7ff74165b7e6	internal/poll.(*pollDesc).wait+0x26	C:/Program Files/Go/src/internal/poll/fd_poll_runtime.go:84
+#	0x7ff74165befc	internal/poll.(*FD).waitIO+0x3c		C:/Program Files/Go/src/internal/poll/fd_windows.go:233
+#	0x7ff74165c31d	internal/poll.(*FD).execIO+0x27d	C:/Program Files/Go/src/internal/poll/fd_windows.go:310
+#	0x7ff74165df44	internal/poll.(*FD).acceptOne+0x84	C:/Program Files/Go/src/internal/poll/fd_windows.go:1111
+#	0x7ff74165e1cc	internal/poll.(*FD).Accept+0x18c	C:/Program Files/Go/src/internal/poll/fd_windows.go:1146
+#	0x7ff7417075aa	net.(*netFD).accept+0x4a		C:/Program Files/Go/src/net/fd_windows.go:201
+#	0x7ff741717fda	net.(*TCPListener).accept+0x1a		C:/Program Files/Go/src/net/tcpsock_posix.go:159
+#	0x7ff74171732f	net.(*TCPListener).Accept+0x2f		C:/Program Files/Go/src/net/tcpsock.go:387
+#	0x7ff741871638	net/http.(*Server).Serve+0x378		C:/Program Files/Go/src/net/http/server.go:3551
+#	0x7ff741a7ff92	main.servePprof.func1+0x72		C:/dev/edgesync/server/cmd/relay/pprof.go:55
+
+1 @ 0x7ff7415f8b6a 0x7ff7415d2cb7 0x7ff7417229bc 0x7ff7415ffce1
+#	0x7ff7417229bb	os/signal.NotifyContext.func1+0x7b	C:/Program Files/Go/src/os/signal/signal.go:304
+
+1 @ 0x7ff7415f8b6a 0x7ff7415d2cb7 0x7ff7418ca948 0x7ff741a7b9b6 0x7ff741a7a7b9 0x7ff7415c0d5b 0x7ff7415ffce1
+#	0x7ff7418ca947	edgesync/server/internal/server.(*Server).Run+0x427	C:/dev/edgesync/server/internal/server/server.go:280
+#	0x7ff741a7b9b5	main.run+0x10f5						C:/dev/edgesync/server/cmd/relay/main.go:124
+#	0x7ff741a7a7b8	main.main+0xf8						C:/dev/edgesync/server/cmd/relay/main.go:32
+#	0x7ff7415c0d5a	runtime.main+0x3fa					C:/Program Files/Go/src/runtime/proc.go:302
+

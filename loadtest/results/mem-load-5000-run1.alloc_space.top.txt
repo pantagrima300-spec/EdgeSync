@@ -1,0 +1,38 @@
+File: relay.exe
+Build ID: C:\Users\agrim\AppData\Local\Temp\edgesync-memprofile\relay.exe2026-12-15 21:29:41.9863713 +0530 IST
+Type: alloc_space
+Time: 2026-12-15 21:29:55 IST
+Showing nodes accounting for 539.09MB, 95.99% of 561.60MB total
+Dropped 88 nodes (cum <= 2.81MB)
+Showing top 30 nodes out of 72
+      flat  flat%   sum%        cum   cum%
+  109.52MB 19.50% 19.50%   112.02MB 19.95%  context.(*cancelCtx).propagateCancel
+   70.01MB 12.47% 31.97%   177.02MB 31.52%  context.AfterFunc
+   60.01MB 10.68% 42.65%   101.52MB 18.08%  context.WithDeadlineCause
+   49.51MB  8.82% 51.47%    49.51MB  8.82%  context.(*cancelCtx).Done
+   44.52MB  7.93% 59.39%    44.52MB  7.93%  io.ReadAll
+   41.52MB  7.39% 66.79%    41.52MB  7.39%  time.newTimer
+   31.18MB  5.55% 72.34%    33.18MB  5.91%  edgesync/server/internal/hub.newPeer
+   23.59MB  4.20% 76.54%    23.59MB  4.20%  bufio.NewWriterSize
+   20.06MB  3.57% 80.11%    36.06MB  6.42%  edgesync/server/internal/hub.(*room).handleUpdate
+   19.07MB  3.40% 83.51%    19.07MB  3.40%  bufio.NewReaderSize (inline)
+   16.50MB  2.94% 86.45%    16.50MB  2.94%  edgesync/server/internal/protocol.Frame.Encode
+      13MB  2.31% 88.76%   178.02MB 31.70%  github.com/coder/websocket.(*Conn).setupWriteTimeout
+    9.56MB  1.70% 90.46%     9.56MB  1.70%  runtime.mallocgc
+    7.04MB  1.25% 91.72%     7.04MB  1.25%  edgesync/server/internal/hub.newRoom (inline)
+       6MB  1.07% 92.79%        6MB  1.07%  strings.(*Builder).Write
+       5MB  0.89% 93.68%    61.52MB 10.95%  edgesync/server/internal/server.(*wsConn).Read
+       4MB  0.71% 94.39%        4MB  0.71%  net.newFD
+    2.50MB  0.45% 94.83%     5.50MB  0.98%  github.com/coder/websocket.newConn
+       2MB  0.36% 95.19%     5.50MB  0.98%  net/http.readRequestLimit
+       2MB  0.36% 95.55%        8MB  1.42%  runtime/pprof.printCountProfile.func1
+       1MB  0.18% 95.72%    38.06MB  6.78%  edgesync/server/internal/hub.(*room).run
+       1MB  0.18% 95.90%        4MB  0.71%  context.withCancel (inline)
+    0.50MB 0.089% 95.99%        3MB  0.53%  edgesync/server/internal/server.(*Server).pingLoop
+         0     0% 95.99%    19.07MB  3.40%  bufio.NewReader
+         0     0% 95.99%   101.52MB 18.08%  context.WithDeadline (inline)
+         0     0% 95.99%   101.52MB 18.08%  context.WithTimeout
+         0     0% 95.99%   102.25MB 18.21%  edgesync/server/internal/hub.(*Hub).ServeAs
+         0     0% 95.99%   324.05MB 57.70%  edgesync/server/internal/hub.(*Hub).ServeAs.func2
+         0     0% 95.99%     7.04MB  1.25%  edgesync/server/internal/hub.(*Hub).getOrCreate
+         0     0% 95.99%     7.54MB  1.34%  edgesync/server/internal/hub.(*Hub).join

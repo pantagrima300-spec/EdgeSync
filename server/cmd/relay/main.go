@@ -49,6 +49,14 @@ func run(ctx context.Context, args []string, getenv func(string) string, logOut 
 	cfg := opts.Server
 	logger := slog.New(slog.NewTextHandler(logOut, &slog.HandlerOptions{Level: opts.Level}))
 
+	if opts.PprofAddr != "" {
+		stopPprof, err := servePprof(opts.PprofAddr, logger)
+		if err != nil {
+			return err
+		}
+		defer stopPprof()
+	}
+
 	if opts.DatabaseURL != "" {
 		store, err := openStore(ctx, opts.DatabaseURL, opts.Migrate)
 		if err != nil {
@@ -131,6 +139,7 @@ func parseConfig(args []string, getenv func(string) string, out io.Writer) (opti
 	var retain, purgeEvery time.Duration
 	var jwksURL, jwtIssuer string
 	var insecure bool
+	var pprofAddr string
 
 	fs := flag.NewFlagSet("relay", flag.ContinueOnError)
 	fs.SetOutput(out)
@@ -162,6 +171,7 @@ func parseConfig(args []string, getenv func(string) string, out io.Writer) (opti
 	fs.StringVar(&jwtIssuer, "jwt-issuer", "", "required token issuer (the `iss` claim), e.g. https://<project>.supabase.co/auth/v1")
 	fs.BoolVar(&insecure, "insecure", false, "allow a database-backed relay WITHOUT authentication on a non-loopback address (local experiments only)")
 	fs.DurationVar(&cfg.SweepInterval, "revoke-sweep", time.Minute, "how often connected users' access is re-checked against the database (0 disables; needs authentication)")
+	fs.StringVar(&pprofAddr, "pprof-addr", "", "serve Go profiling data (pprof, expvar) on this LOOPBACK address, e.g. 127.0.0.1:6060; off by default. Profiles contain whatever is in memory")
 	fs.DurationVar(&retain, "retain-retired", 24*time.Hour, "how long compacted log rows are kept before they are purged")
 	fs.DurationVar(&purgeEvery, "purge-interval", time.Hour, "how often retired rows are purged (0 disables)")
 
@@ -199,6 +209,11 @@ func parseConfig(args []string, getenv func(string) string, out io.Writer) (opti
 	if cfg.Hub.CompactEnabled && databaseURL == "" {
 		return options{}, errors.New("--enable-compaction needs a database URL")
 	}
+	if pprofAddr != "" {
+		if err := checkPprofAddr(pprofAddr); err != nil {
+			return options{}, err
+		}
+	}
 	if retain <= 0 || purgeEvery < 0 {
 		return options{}, errors.New("--retain-retired must be positive and --purge-interval not negative")
 	}
@@ -206,7 +221,7 @@ func parseConfig(args []string, getenv func(string) string, out io.Writer) (opti
 		return options{}, err
 	}
 	return options{Server: cfg, Level: level, DatabaseURL: databaseURL, Migrate: migrate, RetainRetired: retain, PurgeInterval: purgeEvery,
-		JWTSecret: jwtSecret, JWKSURL: jwksURL, JWTIssuer: jwtIssuer, Insecure: insecure}, nil
+		JWTSecret: jwtSecret, JWKSURL: jwksURL, JWTIssuer: jwtIssuer, Insecure: insecure, PprofAddr: pprofAddr}, nil
 }
 
 // options is everything parseConfig produces.
@@ -223,6 +238,8 @@ type options struct {
 	JWKSURL   string
 	JWTIssuer string
 	Insecure  bool
+
+	PprofAddr string // loopback only; empty = no profiler
 }
 
 func splitList(v string) []string {

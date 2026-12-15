@@ -1,0 +1,38 @@
+File: relay.exe
+Build ID: C:\Users\agrim\AppData\Local\Temp\edgesync-memprofile\relay.exe2026-12-15 21:29:41.9863713 +0530 IST
+Type: inuse_space
+Time: 2026-12-15 21:29:55 IST
+Showing nodes accounting for 176.97MB, 98.33% of 179.97MB total
+Dropped 31 nodes (cum <= 0.90MB)
+Showing top 30 nodes out of 75
+      flat  flat%   sum%        cum   cum%
+   44.52MB 24.74% 24.74%    44.52MB 24.74%  io.ReadAll
+   31.18MB 17.33% 42.06%    33.18MB 18.44%  edgesync/server/internal/hub.newPeer
+   23.59MB 13.11% 55.17%    23.59MB 13.11%  bufio.NewWriterSize
+   19.07MB 10.60% 65.77%    19.07MB 10.60%  bufio.NewReaderSize (inline)
+    9.54MB  5.30% 71.07%     9.54MB  5.30%  edgesync/server/internal/hub.(*room).handleUpdate
+    7.04MB  3.91% 74.98%     7.04MB  3.91%  edgesync/server/internal/hub.newRoom
+    6.50MB  3.61% 78.60%     6.50MB  3.61%  runtime.mallocgc
+       4MB  2.22% 80.82%        4MB  2.22%  net.newFD
+       4MB  2.22% 83.04%     6.50MB  3.61%  context.(*cancelCtx).propagateCancel
+    3.50MB  1.94% 84.99%     3.50MB  1.94%  context.(*cancelCtx).Done
+    2.51MB  1.40% 86.38%     2.51MB  1.40%  time.newTimer
+    2.50MB  1.39% 87.77%     5.50MB  3.06%  github.com/coder/websocket.newConn
+       2MB  1.11% 88.89%     5.50MB  3.06%  net/http.readRequestLimit
+       2MB  1.11% 90.00%        2MB  1.11%  net/http.(*Server).newConn
+       2MB  1.11% 91.11%        2MB  1.11%  github.com/coder/websocket.newMu (inline)
+    1.50MB  0.83% 91.94%     2.50MB  1.39%  time.NewTicker
+    1.50MB  0.83% 92.78%     1.50MB  0.83%  net/textproto.(*Reader).ReadLine (inline)
+       1MB  0.56% 93.33%        1MB  0.56%  net/textproto.MIMEHeader.Set
+       1MB  0.56% 93.89%        1MB  0.56%  net/url.parse
+       1MB  0.56% 94.44%     2.50MB  1.39%  context.AfterFunc
+       1MB  0.56% 95.00%     3.51MB  1.95%  context.WithDeadlineCause
+       1MB  0.56% 95.55%    11.54MB  6.41%  edgesync/server/internal/hub.(*room).run
+       1MB  0.56% 96.11%        1MB  0.56%  net/textproto.readMIMEHeader
+       1MB  0.56% 96.67%        4MB  2.22%  context.withCancel (inline)
+       1MB  0.56% 97.22%        1MB  0.56%  github.com/coder/websocket.newMsgReader (inline)
+       1MB  0.56% 97.78%        1MB  0.56%  net.sockaddrToTCP
+    0.50MB  0.28% 98.05%        3MB  1.67%  edgesync/server/internal/server.(*Server).pingLoop
+    0.50MB  0.28% 98.33%     2.50MB  1.39%  context.WithCancel
+         0     0% 98.33%    19.07MB 10.60%  bufio.NewReader
+         0     0% 98.33%        2MB  1.11%  context.WithCancelCause

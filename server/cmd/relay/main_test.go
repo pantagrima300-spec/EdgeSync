@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"regexp"
 	"strings"
 	"sync"
 	"testing"
@@ -500,5 +501,99 @@ func TestRunWithAuthRefusesStrangersAdmitsMembersAndNeverLogsSecrets(t *testing.
 	}
 	if !strings.Contains(out, "authentication enabled") {
 		t.Errorf("startup does not say authentication is on:\n%s", out)
+	}
+}
+
+func TestPprofAddrMustBeLoopback(t *testing.T) {
+	for _, bad := range []string{"0.0.0.0:6060", ":6060", "192.168.1.5:6060", "[::]:6060", "example.com:6060", "6060", "127.0.0.1"} {
+		if _, err := parseConfig([]string{"--pprof-addr", bad}, noEnv, io.Discard); err == nil {
+			t.Errorf("--pprof-addr %q was accepted", bad)
+		}
+	}
+	for _, ok := range []string{"127.0.0.1:6060", "127.0.0.1:0", "localhost:6060", "[::1]:6060"} {
+		if _, err := parseConfig([]string{"--pprof-addr", ok}, noEnv, io.Discard); err != nil {
+			t.Errorf("--pprof-addr %q refused: %v", ok, err)
+		}
+	}
+	// Off by default, and the environment variable works like the flag (including the loopback rule).
+	o, err := parseConfig(nil, noEnv, io.Discard)
+	if err != nil || o.PprofAddr != "" {
+		t.Fatalf("default: %q, %v", o.PprofAddr, err)
+	}
+	if _, err := parseConfig(nil, envOf(map[string]string{"EDGESYNC_PPROF_ADDR": "0.0.0.0:1"}), io.Discard); err == nil {
+		t.Error("EDGESYNC_PPROF_ADDR=0.0.0.0:1 was accepted")
+	}
+}
+
+func TestTheProfilerIsOnItsOwnLoopbackPortAndNeverOnTheRelaysPort(t *testing.T) {
+	logs := &syncBuffer{}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	addrCh := make(chan net.Addr, 1)
+	done := make(chan error, 1)
+	go func() {
+		done <- run(ctx, []string{"--addr", "127.0.0.1:0", "--pprof-addr", "127.0.0.1:0"}, noEnv, logs, func(a net.Addr) { addrCh <- a })
+	}()
+	var relayAddr net.Addr
+	select {
+	case relayAddr = <-addrCh:
+	case err := <-done:
+		t.Fatalf("run exited early: %v\n%s", err, logs.String())
+	case <-time.After(5 * time.Second):
+		t.Fatal("relay never started")
+	}
+	m := regexp.MustCompile(`profiler listening.*addr=(127\.0\.0\.1:\d+)`).FindStringSubmatch(logs.String())
+	if m == nil {
+		t.Fatalf("the profiler address was not logged:\n%s", logs.String())
+	}
+	get := func(base, path string) (int, string) {
+		resp, err := http.Get("http://" + base + path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		b, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+		return resp.StatusCode, string(b)
+	}
+	if st, body := get(m[1], "/debug/vars"); st != 200 || !strings.Contains(body, `"memstats"`) {
+		t.Fatalf("/debug/vars on the profiler port: %d (memstats present: %v)", st, strings.Contains(body, `"memstats"`))
+	}
+	if st, _ := get(m[1], "/debug/pprof/heap?gc=1"); st != 200 {
+		t.Fatalf("heap profile: %d", st)
+	}
+	if st, body := get(m[1], "/debug/pprof/goroutine?debug=1"); st != 200 || !strings.Contains(body, "goroutine profile: total") {
+		t.Fatalf("goroutine profile: %d", st)
+	}
+	// The relay's own port serves none of it.
+	for _, p := range []string{"/debug/pprof/", "/debug/vars", "/debug/pprof/heap"} {
+		if st, _ := get(relayAddr.String(), p); st == 200 {
+			t.Errorf("%s is reachable on the relay's public port", p)
+		}
+	}
+	cancel()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("run returned %v", err)
+		}
+	case <-time.After(8 * time.Second):
+		t.Fatal("run did not stop")
+	}
+	if _, err := http.Get("http://" + m[1] + "/debug/vars"); err == nil {
+		t.Error("the profiler kept listening after shutdown")
+	}
+}
+
+func TestAnUnusableProfilerAddressStopsTheRelayWithAClearError(t *testing.T) {
+	taken, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer taken.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	err = run(ctx, []string{"--addr", "127.0.0.1:0", "--pprof-addr", taken.Addr().String()}, noEnv, io.Discard, nil)
+	if err == nil || !strings.Contains(err.Error(), "profiler") {
+		t.Fatalf("err = %v, want a profiler error", err)
 	}
 }
