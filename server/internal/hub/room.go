@@ -19,6 +19,8 @@ const (
 	evFrame
 	evShutdown
 	evPersisted // the persister drained its queue: a dirty room may now be clean
+	evCompact   // a client uploaded a snapshot (see compact.go)
+	evCompacted // the store finished that upload
 )
 
 type event struct {
@@ -27,6 +29,8 @@ type event struct {
 	frame protocol.Frame
 	reply chan error    // evJoin: nil error means accepted
 	ack   chan struct{} // evLeave: closed once the peer is removed
+	req   *compactReq   // evCompact
+	done  *compactDone  // evCompacted
 }
 
 // room owns one workspace's live state. All fields below the marker are touched ONLY by
@@ -51,6 +55,15 @@ type room struct {
 	logBytes  int
 	seen      map[[sha256.Size]byte]struct{} // exact-duplicate suppression
 	closing   bool
+
+	// compaction state (see compact.go)
+	snapVector  []byte // vector of the snapshot at updates[0]; nil when there is none
+	snapEntries int    // 1 when updates[0] is a snapshot, else 0
+	snapBytes   int
+	watermark   int64 // last_update_id of the stored snapshot
+	loadedLast  int64 // newest committed row id at load time
+	barrier     *barrier
+	lastAttempt time.Time
 }
 
 func newRoom(id string, h *Hub) *room {
@@ -136,6 +149,7 @@ func (r *room) run() {
 			return
 		}
 		r.pers = newPersister(r.id, r.store, r.cfg, r.stats, r.log, r.persisterIdle)
+		r.pers.lastID.Store(r.loadedLast)
 		go r.pers.run()
 		defer r.pers.shutdown()
 	}
@@ -150,6 +164,8 @@ func (r *room) run() {
 				return
 			}
 		case <-idle.C:
+			r.expireBarrier()
+			r.maybeBarrier() // a request held back by the rate limit is retried even if the room goes quiet
 			if len(r.peers) == 0 && r.clean() {
 				r.hub.evict(r)
 				return
@@ -188,7 +204,12 @@ func (r *room) handle(ev event) (exit bool) {
 			r.hub.evict(r)
 			return true
 		}
+	case evCompact:
+		r.handleCompact(ev.req)
+	case evCompacted:
+		r.handleCompacted(ev.done)
 	case evPersisted:
+		r.maybeBarrier()
 		if len(r.peers) == 0 && r.clean() {
 			r.hub.evict(r)
 			return true
@@ -197,6 +218,9 @@ func (r *room) handle(ev event) (exit bool) {
 		if _, ok := r.peers[ev.p]; ok {
 			delete(r.peers, ev.p)
 			delete(r.awareness, ev.p)
+			if r.barrier != nil && r.barrier.peer == ev.p && !r.barrier.running {
+				r.barrier = nil // the client that was asked is gone; another peer may be asked later
+			}
 			r.stats.peers.Add(-1)
 			close(ev.p.send) // we are the only sender, so this cannot race a send
 		}
@@ -243,6 +267,11 @@ func (r *room) load() bool {
 		r.logBytes += len(u)
 		r.seen[sha256.Sum256(u)] = struct{}{}
 	}
+	r.snapVector = loaded.Vector
+	if loaded.SnapshotBytes > 0 {
+		r.snapEntries, r.snapBytes = 1, loaded.SnapshotBytes
+	}
+	r.watermark, r.loadedLast = loaded.Watermark, loaded.LastID
 	r.stats.loads.Add(1)
 	return true
 }
@@ -256,7 +285,7 @@ func (r *room) handleJoin(ev event) {
 		ev.reply <- ErrRoomFull
 	default:
 		n := len(r.updates)
-		snap := initialState{log: r.updates[:n:n]} // capped: later appends cannot alias it
+		snap := initialState{log: r.updates[:n:n], vector: r.snapVector} // capped: later appends cannot alias it
 		for other, a := range r.awareness {
 			if other != ev.p {
 				snap.awareness = append(snap.awareness, a)
@@ -334,6 +363,7 @@ func (r *room) handleUpdate(from *peer, payload []byte) {
 	// Always forwarded as Update, even if it arrived as SyncStep2: y-websocket flips
 	// `synced` on any Step2, and another peer's Step2 must not do that to a newcomer.
 	r.broadcast(from, protocol.NewSync(protocol.SyncUpdate, payload).Encode())
+	r.maybeBarrier()
 }
 
 // broadcast queues wire for every peer except from. The slice is built once and shared

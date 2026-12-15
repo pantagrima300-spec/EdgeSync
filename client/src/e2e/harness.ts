@@ -51,6 +51,8 @@ export interface Health {
   persist_errors: number
   persist_dropped: number
   pending_updates: number
+  compaction_requests: number
+  compactions: number
 }
 
 export interface RelayProcess {
@@ -67,11 +69,13 @@ export interface RelayProcess {
 export interface RelayOptions {
   /** Postgres URL: turns persistence on (and applies migrations). Passed by environment, never as an argument. */
   databaseUrl?: string
+  /** Extra command-line flags, e.g. ['-enable-compaction']. */
+  args?: string[]
 }
 
 export async function startRelay(exe: string, port?: number, options: RelayOptions = {}): Promise<RelayProcess> {
   const p = port ?? (await freePort())
-  const args = ['-addr', `127.0.0.1:${p}`, ...(options.databaseUrl ? ['-migrate'] : [])]
+  const args = ['-addr', `127.0.0.1:${p}`, ...(options.databaseUrl ? ['-migrate'] : []), ...(options.args ?? [])]
   const env = { ...process.env }
   if (options.databaseUrl) env.EDGESYNC_DATABASE_URL = options.databaseUrl
   else delete env.EDGESYNC_DATABASE_URL

@@ -46,8 +46,9 @@ idempotently, so replays are safe.
 1. every logged update, each as an `Update` frame;
 2. a `SyncStep2` carrying the last log entry, or the empty update `00 00` if the log is empty.
    This exists because **y-websocket only reports `synced` after receiving a SyncStep2**;
-3. a `SyncStep1` with the empty state vector `00`. This makes the client answer with its full
-   state, including edits made while offline. A stock client does not push offline work on its
+3. a `SyncStep1`. With no snapshot its vector is the empty one (`00`): the client answers with its full
+   state, including edits made while offline. After a compaction (below) it carries the **snapshot's
+   state vector** instead, and the client answers with only what the snapshot lacks. A stock client does not push offline work on its
    own: with this step disabled, the e2e offline-merge and crash-recovery tests fail;
 4. cached awareness from the peers already in the room.
 
@@ -83,6 +84,37 @@ behaves as in M3 (in-memory, a room that empties is forgotten).
 - *Shutdown* flushes pending updates, bounded by the shutdown timeout.
 - `/healthz` reports `persistence` (off, ok, degraded, unavailable) and counters.
 
+## Compaction (M4c; needs a database; off unless `-enable-compaction`)
+The relay has no Yjs engine, so only a client can turn "snapshot + log" into a smaller snapshot.
+1. **Request ("barrier").** Once the log holds `-compact-min-updates` (200) entries, or
+   `-compact-min-bytes` (4 MiB), since the last snapshot, **every update in it is committed to the store**,
+   and `-compact-min-interval` (30 s) has passed, the room sends ONE peer a frame of type `100`
+   (EdgeSync extension; y-websocket logs "Unable to compute message" for it unless the handler is
+   registered, which `crdt/sync.ts` does): `[100][16-byte random token]`. The relay records `through` = id of
+   the newest committed row. The frame travels through the peer's ordered send queue, so when the client
+   handles it, it has applied every update the relay had logged. A request expires after 60 s, or when the
+   asked peer leaves; only one is outstanding per room.
+2. **Upload.** The client encodes its document (`Y.encodeStateAsUpdate`) and state vector
+   (`Y.encodeStateVector`) in one synchronous step and POSTs
+   `/api/workspaces/{uuid}/snapshot` (`Content-Type: text/plain`, so browsers send it without a preflight):
+   body = token (16 bytes) | varuint(len(vector)) | vector | state. The token, not the URL, authorizes it, and
+   it works once. `through` is never taken from the client. Answers: 200 stored; 400 malformed; 403 origin not
+   allowed (same policy as WebSocket origins; allowed origins are echoed in `Access-Control-Allow-Origin`);
+   409 no matching request (unknown, expired or used token); 413 too large (`-max-snapshot-bytes`, 32 MiB);
+   422 refused by the store; 503 store trouble.
+3. **Commit.** One transaction replaces the snapshot and **soft-retires** rows `<= through`
+   (`compacted_at`). Rows appended in the meantime have larger ids and stay. A background job deletes retired
+   rows older than `-retain-retired` (24 h) every `-purge-interval` (1 h).
+4. **Swap.** The room replaces the compacted prefix of its in-memory log with the snapshot and remembers the
+   vector for the join preamble's Step1. A room loaded from the database does the same from the stored vector.
+
+**Why a snapshot may contain more than the rows it retires:** the client can hold local edits the relay has not
+logged yet. Replay is idempotent and the vector describes exactly the uploaded state, so this is harmless.
+
+**What the relay cannot check:** that the snapshot really contains the retired rows. A buggy or malicious
+client could drop data. Mitigations: the token (only a connected peer that was asked can try), the opt-in flag,
+and 24 h retention of retired rows (recovery is manual: nothing automatic restores them yet).
+
 ## Limits (defaults; configurable by flag or `EDGESYNC_*` env)
 | Limit | Value |
 |-------|-------|
@@ -98,13 +130,15 @@ behaves as in M3 (in-memory, a room that empties is forgotten).
 `1000` normal, `1001` server shutting down, `1003` text frame, malformed frame or invalid payload,
 `1009` frame too large, `1013` try again later (slow consumer, room or log full, write timeout).
 
-## Known limitations (M3), verified by tests
+## Known limitations, verified by tests
 1. **Persistence is optional.** Without a database, evicted rooms and restarted relays lose their log
    (connected clients repair a restarted relay by re-pushing, e2e "crash" test; a joiner to an emptied
    room sees nothing). With a database the state survives (e2e "persistence" tests).
-   **Log growth:** the relay's Step1 asks every joining client for its WHOLE state, and the reply is
-   logged as one more row (it does not hash-match earlier updates). Until compaction (M4c) the log grows
-   by roughly one document-sized row per join. Characterized by an e2e test.
+   **Log growth:** without a snapshot the relay's Step1 asks every joining client for its WHOLE state,
+   and the reply is logged as one more row (it does not hash-match earlier updates), so a workload of
+   edit-then-join cycles grows the log by about one document per cycle. With compaction on, the Step1
+   carries the snapshot vector and a joiner re-uploads only what the snapshot lacks (at most the tail
+   since the snapshot, bounded by the thresholds above, not the whole document). Measured by an e2e test.
 2. **A document whose full state exceeds the frame limit cannot sync, and the client now says so.**
    On every (re)connect the client sends its entire state as one `SyncStep2` frame. Over 1 MiB the
    relay closes it with 1009. The client (`crdt/sync.ts`) treats 1009 as terminal: status
@@ -112,8 +146,10 @@ behaves as in M3 (in-memory, a room that empties is forgotten).
    connect when the encoded state would not fit, and warns from 75% of the limit. The size is
    configured with `VITE_RELAY_MAX_FRAME_BYTES` and must match the relay's `-max-frame-bytes`.
    The very first oversize edit can still flash `synced` once, because the relay's own
-   `SyncStep2` arrives before our frame is refused. **[M4]** the lasting fix: the relay stores the
-   state vector of its latest snapshot and sends it in its Step1, so a reconnect pushes only the
-   edits since the snapshot instead of the whole state.
-3. **No authorization or rate limiting.** Loopback bind and the Origin check are the only guards.
+   `SyncStep2` arrives before our frame is refused. The relay half of the lasting fix is done (M4c: Step1 carries the snapshot's vector, so a
+   reconnect pushes only the edits since the snapshot). **Still open:** the client keeps gating on the size of its
+   whole state, so a workspace that is already over the limit stays `blocked`.
+3. **No authorization or rate limiting.** Loopback bind and the Origin check are the only guards. With
+   compaction on, that includes the snapshot endpoint (see "What the relay cannot check").
+   One relay process per database: the compaction watermark assumes this relay is the only writer.
 4. **The client's `synced` is not durability.** It only means the exchange with the relay finished.

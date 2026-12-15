@@ -71,8 +71,9 @@ measured and recorded in `docs/benchmarks.md` with the test environment.
 | M2 local-first client core | done |
 | M3 relay (protocol, hub, binary), client sync, e2e | done; in-memory only, no auth |
 | M4a Postgres storage layer (migrations, append, load, compact) | done |
-| M4b hub persistence (load, write-behind, restart survival) | done; log grows per join until M4c |
-| M4c compaction protocol, M4d auth, M4e client sign-in, M4f containers | pending |
+| M4b hub persistence (load, write-behind, restart survival) | done |
+| M4c client-assisted compaction (barrier, snapshot upload, snapshot-vector Step1, retention purge) | done; opt-in, unauthenticated until M4d |
+| M4d auth, M4e client sign-in, M4f containers | pending |
 | M5 load test, benchmarks, README | pending |
 
 Database tests run against a throwaway Postgres (see `scripts/dev-db.ps1`); containers are

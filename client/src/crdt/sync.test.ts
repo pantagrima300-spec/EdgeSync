@@ -1,7 +1,8 @@
 import 'fake-indexeddb/auto'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { openWorkspaceDoc, type PersistenceAdapter, type WorkspaceDoc } from './doc.ts'
-import { openSync, type SyncHandle, type SyncOptions, type SyncStatus } from './sync.ts'
+import * as Y from 'yjs'
+import { openSync, snapshotUrlFor, type SyncHandle, type SyncOptions, type SyncStatus } from './sync.ts'
 import { startFakeRelay, type FakeRelay } from '../test/fakeRelay.ts'
 
 async function waitFor(check: () => boolean, what: string, timeoutMs = 4000): Promise<void> {
@@ -207,5 +208,108 @@ describe('size limit', () => {
     ws.notes.insert(0, 'w'.repeat(8000))
     await waitFor(() => c.sync.getState().sizeRatio >= 0.75, 'ratio >= 0.75', 3000)
     expect(status(c)).toBe('synced') // a warning, not a block
+  })
+})
+
+describe('compaction (answering a snapshot request from the relay)', () => {
+  const token = new Uint8Array(16).map((_, i) => i + 1)
+
+  /** Splits an upload body: token | varuint(len) | vector | state. */
+  function parseBody(body: Uint8Array) {
+    let pos = 16
+    let len = 0
+    let shift = 0
+    for (;;) {
+      const b = body[pos++]
+      len |= (b & 127) << shift
+      if (b < 128) break
+      shift += 7
+    }
+    return { token: body.slice(0, 16), vector: body.slice(pos, pos + len), state: body.slice(pos + len) }
+  }
+
+  function recorder(behaviour: () => Promise<Response> = () => Promise.resolve(new Response('{}'))) {
+    const calls: Array<{ url: string; init: RequestInit }> = []
+    const fetchImpl = ((url: string, init: RequestInit) => {
+      calls.push({ url, init })
+      return behaviour()
+    }) as typeof fetch
+    return { calls, fetchImpl }
+  }
+
+  async function syncedClient(opts: SyncOptions) {
+    const room = uniqueRoom()
+    const c = client(room, opts)
+    await waitFor(() => status(c) === 'synced', 'client synced')
+    return { room, ...c }
+  }
+
+  it('uploads token, state vector and full state, taken from the live document', async () => {
+    const rec = recorder()
+    const { room, ws } = await syncedClient({ fetchImpl: rec.fetchImpl })
+    ws.doc.getMap('m').set('k', 'v')
+
+    relay.sendBarrier(room, token)
+    await waitFor(() => rec.calls.length === 1, 'an upload')
+
+    const call = rec.calls[0]
+    expect(call.url).toBe(`${relay.url.replace('ws:', 'http:')}/api/workspaces/${room}/snapshot`)
+    expect(call.init.method).toBe('POST')
+    expect((call.init.headers as Record<string, string>)['Content-Type']).toBe('text/plain')
+    const sent = parseBody(call.init.body as Uint8Array)
+    expect(Array.from(sent.token)).toEqual(Array.from(token))
+    expect(Array.from(sent.vector)).toEqual(Array.from(Y.encodeStateVector(ws.doc)))
+    const fresh = new Y.Doc()
+    Y.applyUpdate(fresh, sent.state)
+    expect(fresh.getMap('m').get('k')).toBe('v') // the snapshot really contains the document
+    // ...and the vector describes exactly that snapshot.
+    expect(Array.from(Y.encodeStateVector(fresh))).toEqual(Array.from(sent.vector))
+  })
+
+  it('answers one request at a time and again after the upload finished', async () => {
+    let finish!: () => void
+    const rec = recorder(() => new Promise<Response>((resolve) => (finish = () => resolve(new Response('{}')))))
+    const { room } = await syncedClient({ fetchImpl: rec.fetchImpl })
+
+    relay.sendBarrier(room, token)
+    await waitFor(() => rec.calls.length === 1, 'first upload')
+    relay.sendBarrier(room, token)
+    await new Promise((r) => setTimeout(r, 150))
+    expect(rec.calls.length).toBe(1) // still in flight: the second request is ignored
+
+    finish()
+    await new Promise((r) => setTimeout(r, 50))
+    relay.sendBarrier(room, token)
+    await waitFor(() => rec.calls.length === 2, 'second upload after the first finished')
+  })
+
+  it('survives a failing upload and keeps syncing', async () => {
+    const rec = recorder(() => Promise.reject(new TypeError('network down')))
+    const { room, ws } = await syncedClient({ fetchImpl: rec.fetchImpl })
+    relay.sendBarrier(room, token)
+    await waitFor(() => rec.calls.length === 1, 'an attempt')
+    await new Promise((r) => setTimeout(r, 50))
+
+    ws.doc.getMap('m').set('after', 1)
+    await waitFor(() => relay.doc(room).getMap('m').get('after') === 1, 'edit reaches the relay')
+    relay.sendBarrier(room, token)
+    await waitFor(() => rec.calls.length === 2, 'a retry on the next request')
+  })
+
+  it('ignores a request whose token is not 16 bytes, and everything when compaction is off', async () => {
+    const rec = recorder()
+    const a = await syncedClient({ fetchImpl: rec.fetchImpl })
+    relay.sendBarrier(a.room, new Uint8Array(5))
+    const off = recorder()
+    const b = await syncedClient({ fetchImpl: off.fetchImpl, compaction: false })
+    relay.sendBarrier(b.room, token)
+    await new Promise((r) => setTimeout(r, 200))
+    expect(rec.calls.length).toBe(0)
+    expect(off.calls.length).toBe(0)
+  })
+
+  it('derives the upload URL from the relay URL', () => {
+    expect(snapshotUrlFor('ws://127.0.0.1:8080/ws', 'abc')).toBe('http://127.0.0.1:8080/api/workspaces/abc/snapshot')
+    expect(snapshotUrlFor('wss://relay.example/edge/ws/', 'a b')).toBe('https://relay.example/edge/api/workspaces/a%20b/snapshot')
   })
 })

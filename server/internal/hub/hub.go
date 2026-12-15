@@ -3,6 +3,7 @@ package hub
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"sync"
 )
 
@@ -21,7 +22,11 @@ type Hub struct {
 
 // New creates a hub. Zero Config fields take their defaults.
 func New(cfg Config) *Hub {
-	return &Hub{cfg: cfg.WithDefaults(), rooms: make(map[string]*room)}
+	c := cfg.WithDefaults()
+	if c.Logger == nil {
+		c.Logger = slog.New(slog.DiscardHandler)
+	}
+	return &Hub{cfg: c, rooms: make(map[string]*room)}
 }
 
 // PersistenceEnabled reports whether rooms are backed by a Store.

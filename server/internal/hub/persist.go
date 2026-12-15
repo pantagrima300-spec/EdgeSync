@@ -5,6 +5,7 @@ import (
 	"errors"
 	"log/slog"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -39,6 +40,11 @@ type persister struct {
 	bytes int
 
 	failing bool // persister goroutine only: currently in a retry streak
+
+	// lastID is the id of the newest row this room knows to be committed (seeded from the load).
+	// It is advanced BEFORE the queue shrinks, so a reader that sees pending()==0 also sees every
+	// committed id: the room uses that pair as its compaction watermark.
+	lastID atomic.Int64
 
 	wake   chan struct{}
 	ctx    context.Context
@@ -180,10 +186,12 @@ func (p *persister) writeRetrying(batch [][]byte) (error, bool) {
 	backoff := p.cfg.PersistRetryMin
 	for {
 		ctx, cancel := context.WithTimeout(p.ctx, p.cfg.PersistTimeout)
-		err := p.store.AppendBatch(ctx, p.id, batch)
+		id, err := p.store.AppendBatch(ctx, p.id, batch)
 		cancel()
 		switch {
 		case err == nil:
+			for cur := p.lastID.Load(); id > cur && !p.lastID.CompareAndSwap(cur, id); cur = p.lastID.Load() {
+			}
 			if p.failing {
 				p.failing = false
 				p.stats.degraded.Add(-1)

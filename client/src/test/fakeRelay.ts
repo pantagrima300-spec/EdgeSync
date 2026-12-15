@@ -27,6 +27,8 @@ export interface FakeRelay {
   mute: boolean
   /** Largest accepted frame. Bigger frames get the connection closed with 1009, like the Go relay. */
   setMaxFrame(bytes: number): void
+  /** Send the relay's compaction request (frame type 100 + token) to every socket in a room. */
+  sendBarrier(room: string, token: Uint8Array): void
   dropAll(): void
   stop(): Promise<void>
 }
@@ -72,6 +74,12 @@ export async function startFakeRelay(opts: { maxFrameBytes?: number } = {}): Pro
     doc: roomDoc,
     setMaxFrame(bytes) {
       wss.options.maxPayload = bytes // read per new connection
+    },
+    sendBarrier(room, token) {
+      const frame = new Uint8Array(1 + token.length)
+      frame[0] = 100
+      frame.set(token, 1)
+      for (const ws of rooms.get(room) ?? []) if (ws.readyState === ws.OPEN) ws.send(frame)
     },
     dropAll() {
       for (const set of rooms.values()) for (const ws of set) ws.terminate()

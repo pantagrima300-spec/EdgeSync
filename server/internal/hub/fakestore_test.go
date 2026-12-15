@@ -14,6 +14,12 @@ import (
 type fakeStore struct {
 	mu         sync.Mutex
 	workspaces map[string][][]byte
+	ids        map[string][]int64 // row id of each entry (0 for a snapshot entry)
+	seq        map[string]int64   // newest row id
+	vectors    map[string][]byte
+	marks      map[string]int64 // snapshot watermark
+	compacts   []Snapshot       // accepted uploads, in order
+	compactErr error            // non-nil: Compact fails with it
 
 	loadGate    chan struct{} // non-nil: Load blocks until closed
 	loadErrs    int           // fail the next n loads
@@ -28,12 +34,20 @@ type fakeStore struct {
 	pingErr  error
 }
 
-func newFakeStore() *fakeStore { return &fakeStore{workspaces: map[string][][]byte{}} }
+func newFakeStore() *fakeStore {
+	return &fakeStore{workspaces: map[string][][]byte{}, ids: map[string][]int64{}, seq: map[string]int64{},
+		vectors: map[string][]byte{}, marks: map[string]int64{}}
+}
 
 func (s *fakeStore) addWorkspace(id string, updates ...[]byte) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.workspaces[id] = append([][]byte(nil), updates...)
+	s.ids[id], s.seq[id] = nil, 0
+	for range updates {
+		s.seq[id]++
+		s.ids[id] = append(s.ids[id], s.seq[id])
+	}
 }
 
 func (s *fakeStore) persisted(id string) [][]byte {
@@ -83,10 +97,14 @@ func (s *fakeStore) Load(ctx context.Context, id string) (Loaded, error) {
 	if !ok {
 		return Loaded{}, ErrWorkspaceNotFound
 	}
-	return Loaded{Updates: append([][]byte(nil), ups...)}, nil
+	l := Loaded{Updates: append([][]byte(nil), ups...), Vector: s.vectors[id], Watermark: s.marks[id], LastID: s.seq[id]}
+	if s.marks[id] > 0 && len(ups) > 0 {
+		l.SnapshotBytes = len(ups[0])
+	}
+	return l, nil
 }
 
-func (s *fakeStore) AppendBatch(ctx context.Context, id string, batch [][]byte) error {
+func (s *fakeStore) AppendBatch(ctx context.Context, id string, batch [][]byte) (int64, error) {
 	s.mu.Lock()
 	gate, delay := s.appendGate, s.appendDelay
 	s.attempts++
@@ -95,31 +113,56 @@ func (s *fakeStore) AppendBatch(ctx context.Context, id string, batch [][]byte) 
 		select {
 		case <-gate:
 		case <-ctx.Done():
-			return ctx.Err()
+			return 0, ctx.Err()
 		}
 	}
 	if delay > 0 {
 		select {
 		case <-time.After(delay):
 		case <-ctx.Done():
-			return ctx.Err()
+			return 0, ctx.Err()
 		}
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.failAppends > 0 {
 		s.failAppends--
-		return errors.New("connection refused")
+		return 0, errors.New("connection refused")
 	}
 	if s.poison != nil {
 		for _, p := range batch {
 			if s.poison(p) {
-				return fmt.Errorf("%w: payload rejected", ErrPermanent)
+				return 0, fmt.Errorf("%w: payload rejected", ErrPermanent)
 			}
 		}
 	}
 	s.workspaces[id] = append(s.workspaces[id], batch...)
+	for range batch {
+		s.seq[id]++
+		s.ids[id] = append(s.ids[id], s.seq[id])
+	}
 	s.batches = append(s.batches, len(batch))
+	return s.seq[id], nil
+}
+
+func (s *fakeStore) Compact(_ context.Context, id string, snap Snapshot) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.compactErr != nil {
+		return s.compactErr
+	}
+	if len(snap.State) == 0 || len(snap.Vector) == 0 || snap.Through <= s.marks[id] || snap.Through > s.seq[id] {
+		return fmt.Errorf("%w: through %d (mark %d, newest %d)", ErrSnapshotRejected, snap.Through, s.marks[id], s.seq[id])
+	}
+	next, nextIDs := [][]byte{snap.State}, []int64{0}
+	for i, rid := range s.ids[id] {
+		if rid > snap.Through {
+			next, nextIDs = append(next, s.workspaces[id][i]), append(nextIDs, rid)
+		}
+	}
+	s.workspaces[id], s.ids[id] = next, nextIDs
+	s.vectors[id], s.marks[id] = snap.Vector, snap.Through
+	s.compacts = append(s.compacts, snap)
 	return nil
 }
 

@@ -4,9 +4,13 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"net/http"
+	"net/http/httptest"
+	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"edgesync/server/internal/hub"
 )
@@ -16,6 +20,7 @@ type stubStore struct {
 	mu        sync.Mutex
 	known     map[string]bool
 	existsErr error
+	loadErr   error
 	pingErr   error
 }
 
@@ -29,9 +34,10 @@ func (s *stubStore) Load(_ context.Context, id string) (hub.Loaded, error) {
 	if !s.known[id] {
 		return hub.Loaded{}, hub.ErrWorkspaceNotFound
 	}
-	return hub.Loaded{}, nil
+	return hub.Loaded{}, s.loadErr
 }
-func (s *stubStore) AppendBatch(context.Context, string, [][]byte) error { return nil }
+func (s *stubStore) AppendBatch(context.Context, string, [][]byte) (int64, error) { return 1, nil }
+func (s *stubStore) Compact(context.Context, string, hub.Snapshot) error          { return nil }
 
 const knownWS = "0b9c4a52-6d9e-4d3f-8d52-0a1b2c3d4e5f"
 
@@ -114,3 +120,43 @@ func TestHealthReportsPersistenceState(t *testing.T) {
 		t.Fatalf("an in-memory relay must report persistence=off, got %q", h.Persistence)
 	}
 }
+
+// Config.Validate fills zero hub fields, which once left the hub with a discard logger: every
+// room-level log line (failed loads, retry streaks, dropped updates) vanished in the real binary.
+func TestRoomLevelLogLinesReachTheServerLogger(t *testing.T) {
+	var sink strings.Builder
+	var mu sync.Mutex
+	log := slog.New(slog.NewTextHandler(writerFunc(func(p []byte) (int, error) {
+		mu.Lock()
+		defer mu.Unlock()
+		return sink.Write(p)
+	}), nil))
+	st := &stubStore{known: map[string]bool{knownWS: true}, loadErr: errors.New("database exploded")}
+	cfg := testConfig(func(c *Config) { c.Hub.Store = st })
+	if err := cfg.Validate(); err != nil { // cmd/relay validates while parsing flags, before New
+		t.Fatal(err)
+	}
+	s, err := New(cfg, log)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ts := httptest.NewServer(s.Handler())
+	defer ts.Close()
+
+	_, _, _ = dial(t, ts, "/ws/"+knownWS, "") // the room's load fails and the room logs it
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		mu.Lock()
+		got := sink.String()
+		mu.Unlock()
+		if strings.Contains(got, "room load failed") {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatal("the room's 'room load failed' warning never reached the server logger")
+}
+
+type writerFunc func([]byte) (int, error)
+
+func (f writerFunc) Write(p []byte) (int, error) { return f(p) }

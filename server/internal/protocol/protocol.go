@@ -25,6 +25,11 @@ const (
 	TypeAwareness      MessageType = 1
 	TypeAuth           MessageType = 2
 	TypeQueryAwareness MessageType = 3
+
+	// TypeBarrier is an EdgeSync extension (not part of y-websocket): the relay asks ONE client to
+	// upload a snapshot. Body = the raw 16-byte request token (no length prefix). Relay -> client
+	// only; a client that sends one is treated like any unknown type.
+	TypeBarrier MessageType = 100
 )
 
 // SyncType is the sub-type of a TypeSync frame.
@@ -157,6 +162,9 @@ func (f Frame) Encode() []byte {
 func NewSync(t SyncType, payload []byte) Frame {
 	return Frame{Type: TypeSync, Sync: t, Payload: payload}
 }
+
+// NewBarrier builds a compaction request carrying token.
+func NewBarrier(token []byte) Frame { return Frame{Type: TypeBarrier, Payload: token} }
 
 // NewAwareness builds an awareness frame.
 func NewAwareness(payload []byte) Frame {

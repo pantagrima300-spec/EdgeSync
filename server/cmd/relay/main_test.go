@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"io"
 	"net"
 	"net/http"
 	"net/url"
@@ -289,5 +290,39 @@ func TestRunWithPostgresPersistsValidatesAndNeverLogsTheDSN(t *testing.T) {
 	}
 	if !strings.Contains(logs.String(), "persistence enabled") {
 		t.Fatalf("missing startup line:\n%s", logs.String())
+	}
+}
+
+func TestCompactionIsOffByDefaultAndNeedsADatabase(t *testing.T) {
+	noEnv := func(string) string { return "" }
+	opts, err := parseConfig(nil, noEnv, io.Discard)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if opts.Server.Hub.CompactEnabled {
+		t.Fatal("compaction must be off unless asked for: the relay has no authentication yet")
+	}
+	if opts.RetainRetired != 24*time.Hour || opts.PurgeInterval != time.Hour {
+		t.Fatalf("retention defaults = %v / %v, want 24h / 1h", opts.RetainRetired, opts.PurgeInterval)
+	}
+
+	if _, err := parseConfig([]string{"-enable-compaction"}, noEnv, io.Discard); err == nil {
+		t.Fatal("-enable-compaction without a database must be refused")
+	}
+	env := func(k string) string {
+		if k == "EDGESYNC_DATABASE_URL" {
+			return "postgres://u:p@127.0.0.1:1/db"
+		}
+		return ""
+	}
+	opts, err = parseConfig([]string{"-enable-compaction", "-compact-min-updates", "50", "-retain-retired", "2h", "-purge-interval", "0"}, env, io.Discard)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !opts.Server.Hub.CompactEnabled || opts.Server.Hub.CompactMinUpdates != 50 || opts.RetainRetired != 2*time.Hour || opts.PurgeInterval != 0 {
+		t.Fatalf("flags not applied: %+v", opts)
+	}
+	if _, err := parseConfig([]string{"-retain-retired", "0s"}, noEnv, io.Discard); err == nil {
+		t.Fatal("a zero retention would purge rows the moment they are retired and must be refused")
 	}
 }

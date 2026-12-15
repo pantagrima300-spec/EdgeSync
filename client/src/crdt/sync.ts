@@ -54,6 +54,13 @@ export interface SyncOptions {
   maxFrameBytes?: number
   /** Inject a WebSocket implementation (tests). Defaults to the global one. */
   WebSocketImpl?: typeof WebSocket
+  /** Answer the relay's snapshot requests (compaction). Default true. The relay only asks when
+   *  it was started with compaction enabled. */
+  compaction?: boolean
+  /** Where to POST snapshots. Default: derived from the relay URL (ws://h/ws -> http://h/api/workspaces/<id>/snapshot). */
+  snapshotUrl?: string
+  /** Inject fetch (tests). Defaults to the global one. */
+  fetchImpl?: typeof fetch
 }
 
 export interface SyncHandle {
@@ -78,6 +85,37 @@ function maxFrameBytesFromEnv(): number {
   return Number.isFinite(raw) && raw > 0 ? raw : DEFAULT_MAX_FRAME_BYTES
 }
 
+/** Relay -> client frame type asking for a snapshot (an EdgeSync extension to y-websocket). */
+const MESSAGE_BARRIER = 100
+const BARRIER_TOKEN_BYTES = 16
+
+/** ws://host/ws -> http://host/api/workspaces/<id>/snapshot (wss -> https). */
+export function snapshotUrlFor(relayUrl: string, workspaceId: string): string {
+  const http = relayUrl.replace(/^ws(s?):/, 'http$1:').replace(/\/ws\/?$/, '')
+  return `${http}/api/workspaces/${encodeURIComponent(workspaceId)}/snapshot`
+}
+
+function varUint(n: number): number[] {
+  const out: number[] = []
+  while (n > 127) {
+    out.push(128 | (n & 127))
+    n = Math.floor(n / 128)
+  }
+  out.push(n)
+  return out
+}
+
+/** Upload body: token (16 bytes) | varuint(len(vector)) | vector | state. */
+export function snapshotBody(token: Uint8Array, vector: Uint8Array, state: Uint8Array): Uint8Array {
+  const len = varUint(vector.length)
+  const body = new Uint8Array(token.length + len.length + vector.length + state.length)
+  body.set(token, 0)
+  body.set(len, token.length)
+  body.set(vector, token.length + len.length)
+  body.set(state, token.length + len.length + vector.length)
+  return body
+}
+
 /** WebSocket close code the relay uses for an over-sized frame. */
 const CLOSE_MESSAGE_TOO_BIG = 1009
 
@@ -97,6 +135,9 @@ export function openSync(handle: WorkspaceDoc, options: SyncOptions = {}): SyncH
     syncStallMs = 10_000,
     maxFrameBytes = maxFrameBytesFromEnv(),
     WebSocketImpl,
+    compaction = true,
+    snapshotUrl,
+    fetchImpl,
   } = options
 
   const listeners = new Set<() => void>()
@@ -133,6 +174,33 @@ export function openSync(handle: WorkspaceDoc, options: SyncOptions = {}): SyncH
     ...(WebSocketImpl ? { WebSocketPolyfill: WebSocketImpl } : {}),
   })
   provider.awareness.setLocalStateField('user', user)
+
+  // Compaction. The relay sends a barrier frame through the same ordered stream as every update,
+  // so by the time we handle it our document contains everything the relay had logged before it.
+  // We encode state and state vector in ONE synchronous step (no edit can fall between them) and
+  // upload both. A failure is harmless: the relay forgets the request and asks again later.
+  let uploading = false
+  if (compaction) {
+    provider.messageHandlers[MESSAGE_BARRIER] = (_encoder, decoder) => {
+      const token = decoder.arr.slice(decoder.pos)
+      decoder.pos = decoder.arr.length
+      if (uploading || destroyed || token.length !== BARRIER_TOKEN_BYTES) return
+      uploading = true
+      const state = Y.encodeStateAsUpdate(handle.doc)
+      const vector = Y.encodeStateVector(handle.doc)
+      const doSend = fetchImpl ?? globalThis.fetch.bind(globalThis)
+      void doSend(snapshotUrl ?? snapshotUrlFor(url, handle.workspaceId), {
+        method: 'POST',
+        // text/plain keeps this a CORS "simple request": no preflight round trip.
+        headers: { 'Content-Type': 'text/plain' },
+        body: snapshotBody(token, vector, state) as BodyInit,
+      })
+        .catch(() => undefined)
+        .finally(() => {
+          uploading = false
+        })
+    }
+  }
 
   let blockedDetail: string | null = null
   const tooLargeDetail = (bytes: number) =>

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/url"
 	"strings"
 	"time"
@@ -28,27 +29,42 @@ func (a hubStore) Load(ctx context.Context, id string) (hub.Loaded, error) {
 		return hub.Loaded{}, err
 	}
 	// The snapshot is itself a valid Yjs update, so it replays like any other entry, first.
-	var updates [][]byte
+	l := hub.Loaded{Watermark: st.LastUpdateID, LastID: st.LastUpdateID}
 	if st.Snapshot != nil {
-		updates = append(updates, st.Snapshot)
+		l.Updates = append(l.Updates, st.Snapshot)
+		l.SnapshotBytes, l.Vector = len(st.Snapshot), st.SnapshotVector
 	}
 	for _, u := range st.Updates {
-		updates = append(updates, u.Data)
+		l.Updates = append(l.Updates, u.Data)
+		l.LastID = u.ID
 	}
-	return hub.Loaded{Updates: updates}, nil
+	return l, nil
 }
 
-func (a hubStore) AppendBatch(ctx context.Context, id string, batch [][]byte) error {
-	_, err := a.s.AppendBatch(ctx, id, batch)
+func (a hubStore) Compact(ctx context.Context, id string, snap hub.Snapshot) error {
+	_, err := a.s.Compact(ctx, id, storage.Snapshot{State: snap.State, Vector: snap.Vector, Through: snap.Through})
 	switch {
 	case err == nil:
 		return nil
+	case errors.Is(err, storage.ErrTooLarge), errors.Is(err, storage.ErrEmptyPayload), errors.Is(err, storage.ErrStaleWatermark),
+		errors.Is(err, storage.ErrWatermarkAhead), errors.Is(err, storage.ErrNoWorkspace):
+		return fmt.Errorf("%w: %v", hub.ErrSnapshotRejected, err)
+	default:
+		return err
+	}
+}
+
+func (a hubStore) AppendBatch(ctx context.Context, id string, batch [][]byte) (int64, error) {
+	ids, err := a.s.AppendBatch(ctx, id, batch)
+	switch {
+	case err == nil:
+		return ids[len(ids)-1], nil
 	case errors.Is(err, storage.ErrTooLarge), errors.Is(err, storage.ErrEmptyPayload), errors.Is(err, storage.ErrNoWorkspace):
 		// Retrying cannot make these succeed; tell the hub so it drops the payload instead of
 		// retrying forever and blocking every update behind it.
-		return fmt.Errorf("%w: %v", hub.ErrPermanent, err)
+		return 0, fmt.Errorf("%w: %v", hub.ErrPermanent, err)
 	default:
-		return err
+		return 0, err
 	}
 }
 
@@ -78,6 +94,42 @@ func redact(s, dsn string) string {
 		if pw, ok := u.User.Password(); ok && pw != "" {
 			s = strings.ReplaceAll(s, pw, "<password>")
 		}
+	}
+	return s
+}
+
+// purgeLoop deletes log rows that compaction retired more than retain ago, once at startup and then
+// every interval, until ctx ends. It is the only thing that ever hard-deletes rows.
+func purgeLoop(ctx context.Context, st *storage.Store, every, retain time.Duration, log *slog.Logger) {
+	run := func() {
+		pctx, cancel := context.WithTimeout(ctx, time.Minute)
+		defer cancel()
+		n, err := st.PurgeRetired(pctx, int64(retain.Seconds()))
+		switch {
+		case err != nil && ctx.Err() == nil:
+			log.Warn("purging retired rows failed", "err", redactErr(err))
+		case n > 0:
+			log.Info("purged retired log rows", "rows", n)
+		}
+	}
+	run()
+	t := time.NewTicker(every)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+			run()
+		}
+	}
+}
+
+// redactErr keeps a database error free of anything that looks like a connection string.
+func redactErr(err error) string {
+	s := err.Error()
+	if i := strings.Index(s, "postgres://"); i >= 0 {
+		s = s[:i] + "<database-url>"
 	}
 	return s
 }

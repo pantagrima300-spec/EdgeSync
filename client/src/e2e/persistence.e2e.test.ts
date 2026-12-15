@@ -101,7 +101,7 @@ describe.skipIf(!dsn)('persistence: real relay + real Postgres', () => {
     await waitFor(() => b.ws.notes.toString() === 'persisted across a relay restart', 'B sees the note')
     expect(listTasks(b.ws.tasks).map((t) => t.title)).toEqual(['saved task'])
 
-    // KNOWN LIMITATION (fixed by M4c): the relay's Step1 asks every joining client for its WHOLE state,
+    // KNOWN LIMITATION (bounded by M4c when -enable-compaction is on; see compaction.e2e.test.ts): the relay's Step1 asks every joining client for its WHOLE state,
     // and the relay logs that reply as one more row (it hashes differently from the original updates).
     // So log growth is O(joins x document size) until compaction exists. Characterized, not desired.
     await waitSaved(second, 1)

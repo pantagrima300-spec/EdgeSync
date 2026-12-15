@@ -25,6 +25,17 @@ type Config struct {
 	PersistRetryMin time.Duration // first retry delay; default 100 ms
 	PersistRetryMax time.Duration // retry delay ceiling; default 5 s
 	IdleRoomTimeout time.Duration // a room with no peers and nothing pending is dropped after this; default 10 s
+
+	// ---- compaction (needs Store; off unless CompactEnabled) ----
+	// CompactEnabled lets the relay ask a connected client for a snapshot and accept the upload.
+	// Off by default: until M4d there is no authentication, so any client that receives a request
+	// could replace the workspace snapshot.
+	CompactEnabled     bool
+	CompactMinUpdates  int           // ask once this many log entries follow the snapshot; default 200
+	CompactMinBytes    int           // ... or this many bytes; default 4 MiB
+	CompactMinInterval time.Duration // at most one request per room per this interval; default 30 s
+	BarrierTimeout     time.Duration // a request unanswered for this long is forgotten; default 60 s
+	MaxSnapshotBytes   int           // largest accepted upload; default 32 MiB
 }
 
 // DefaultConfig returns the documented defaults.
@@ -44,6 +55,12 @@ func DefaultConfig() Config {
 		PersistRetryMin: 100 * time.Millisecond,
 		PersistRetryMax: 5 * time.Second,
 		IdleRoomTimeout: 10 * time.Second,
+
+		CompactMinUpdates:  200,
+		CompactMinBytes:    4 << 20,
+		CompactMinInterval: 30 * time.Second,
+		BarrierTimeout:     60 * time.Second,
+		MaxSnapshotBytes:   32 << 20,
 	}
 }
 
@@ -72,9 +89,9 @@ func (c Config) WithDefaults() Config {
 	if c.MaxUnknownFrames <= 0 {
 		c.MaxUnknownFrames = d.MaxUnknownFrames
 	}
-	if c.Logger == nil {
-		c.Logger = slog.New(slog.DiscardHandler)
-	}
+	// Logger is deliberately NOT defaulted here: Validate() calls WithDefaults long before the server
+	// hands over its own logger, and a discard logger filled in this early would win for good.
+	// hub.New treats nil as "discard".
 	if c.LoadTimeout <= 0 {
 		c.LoadTimeout = d.LoadTimeout
 	}
@@ -92,6 +109,21 @@ func (c Config) WithDefaults() Config {
 	}
 	if c.IdleRoomTimeout <= 0 {
 		c.IdleRoomTimeout = d.IdleRoomTimeout
+	}
+	if c.CompactMinUpdates <= 0 {
+		c.CompactMinUpdates = d.CompactMinUpdates
+	}
+	if c.CompactMinBytes <= 0 {
+		c.CompactMinBytes = d.CompactMinBytes
+	}
+	if c.CompactMinInterval <= 0 {
+		c.CompactMinInterval = d.CompactMinInterval
+	}
+	if c.BarrierTimeout <= 0 {
+		c.BarrierTimeout = d.BarrierTimeout
+	}
+	if c.MaxSnapshotBytes <= 0 {
+		c.MaxSnapshotBytes = d.MaxSnapshotBytes
 	}
 	return c
 }

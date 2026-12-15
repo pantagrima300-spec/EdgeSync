@@ -36,14 +36,16 @@ type Server struct {
 // New validates cfg and builds a server. The returned Server is ready to serve through
 // Handler (e.g. httptest) or Run.
 func New(cfg Config, log *slog.Logger) (*Server, error) {
-	if err := cfg.Validate(); err != nil {
-		return nil, err
-	}
 	if log == nil {
 		log = slog.New(slog.DiscardHandler)
 	}
+	// BEFORE Validate: it fills every zero hub field, including a discard logger, after which this
+	// default would never apply and every room-level log line would be lost.
 	if cfg.Hub.Logger == nil {
 		cfg.Hub.Logger = log
+	}
+	if err := cfg.Validate(); err != nil {
+		return nil, err
 	}
 	return &Server{cfg: cfg, hub: hub.New(cfg.Hub), log: log}, nil
 }
@@ -60,6 +62,9 @@ func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /ws/{workspaceId}", s.handleWS)
 	mux.HandleFunc("GET /healthz", s.handleHealth)
+	if s.hub.CompactionEnabled() {
+		mux.HandleFunc("POST /api/workspaces/{workspaceId}/snapshot", s.handleSnapshot)
+	}
 	return mux
 }
 
@@ -177,6 +182,8 @@ type healthResponse struct {
 	PersistErrors  int64  `json:"persist_errors"`
 	PersistDropped int64  `json:"persist_dropped"`
 	Pending        int64  `json:"pending_updates"`
+	Barriers       int64  `json:"compaction_requests"`
+	Compactions    int64  `json:"compactions"`
 }
 
 func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
@@ -187,6 +194,7 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 		Kicks: st.Kicks, Rejected: st.Rejected, Duplicates: st.Duplicates,
 		Persistence: "off", Persisted: st.Persisted, PersistErrors: st.PersistErrors,
 		PersistDropped: st.PersistDropped, Pending: st.Pending,
+		Barriers: st.Barriers, Compactions: st.Compactions,
 	}
 	if s.hub.PersistenceEnabled() {
 		ping, cancel := context.WithTimeout(r.Context(), time.Second)

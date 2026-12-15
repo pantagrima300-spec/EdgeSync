@@ -14,6 +14,7 @@ import (
 type initialState struct {
 	log       [][]byte // update payloads, oldest first; immutable once appended
 	awareness [][]byte // already-encoded awareness frames of the other peers
+	vector    []byte   // the snapshot's state vector for our SyncStep1; empty = none
 }
 
 // peer is one connected client. Its lifetime is governed by ctx: cancelling it (kick,
@@ -126,8 +127,10 @@ func (p *peer) writeLoop() {
 //  1. every logged update except the last, as Update frames;
 //  2. the last logged update as SyncStep2 (or an empty update when the log is empty),
 //     which is what flips y-websocket's `synced` flag;
-//  3. our own SyncStep1 with an EMPTY state vector, so the client replies with its whole
-//     state, including edits made offline (the relay cannot compute a diff itself);
+//  3. our own SyncStep1. Without a snapshot its vector is EMPTY, so the client replies with its
+//     whole state, including edits made offline (the relay cannot compute a diff itself). With a
+//     snapshot it carries the snapshot's vector, so the client replies only with what the snapshot
+//     lacks (M4c);
 //  4. the other peers' latest awareness frames.
 func (p *peer) writePreamble() bool {
 	log := p.initial.log
@@ -143,7 +146,11 @@ func (p *peer) writePreamble() bool {
 	if !p.write(protocol.NewSync(protocol.SyncStep2, step2).Encode()) {
 		return false
 	}
-	if !p.write(protocol.NewSync(protocol.SyncStep1, protocol.EmptyStateVector).Encode()) {
+	vector := p.initial.vector
+	if len(vector) == 0 {
+		vector = protocol.EmptyStateVector
+	}
+	if !p.write(protocol.NewSync(protocol.SyncStep1, vector).Encode()) {
 		return false
 	}
 	for _, a := range p.initial.awareness {
