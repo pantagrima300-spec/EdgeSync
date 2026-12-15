@@ -75,7 +75,7 @@ measured and recorded in `docs/benchmarks.md` with the test environment.
 | M4c client-assisted compaction (barrier, snapshot upload, snapshot-vector Step1, retention purge) | done; opt-in |
 | M4d JWT auth, membership, roles, REST workspaces, authenticated snapshot | done; tested with locally signed tokens, NOT yet against a real Supabase project |
 | M4e client sign-in (Supabase SDK behind an interface), workspace list over REST, token refresh, read-only viewers, offline list cache | done; tested with a fake provider and locally signed tokens, NOT against a real Supabase project (docs/auth.md) |
-| M4f containers, compose, README | images built and run with Podman and checked (non-root, read-only fs, no secrets in layers, data survives a relay container re-create); `compose.yaml` written but NOT run (no compose provider installed) |
+| M4f containers, compose, README | images built and run with Podman and checked (non-root, read-only fs, no secrets in layers, data survives a relay container re-create); `podman compose` (Docker Compose v5.8.1 as provider) brought the stack up, passed `stack.ps1 smoke`, and kept data across `down`/`up`; not run with Docker itself |
 | M5 load test, benchmarks, README | pending |
 
 Database tests run against a throwaway Postgres (see `scripts/dev-db.ps1`); containers are

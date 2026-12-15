@@ -18,8 +18,7 @@ Everything you type is saved on your device first; a Go relay then shares change
 
 Built milestone by milestone; each is tested as described below. **Not verified:** sign-in against a real Supabase
 project (tests use locally signed tokens and a fake provider), Docker itself (containers were built and run with
-Podman), `compose.yaml` itself (the images and their run settings were verified; the Compose file was not run for
-lack of a compose provider, see below), large-scale load (M5 is not done), and behaviour behind HTTPS.
+Podman, with Docker Compose v5.8.1 as the compose provider), large-scale load (M5 is not done), and behaviour behind HTTPS.
 
 ## Quickstart 1: local only (no accounts, no Docker)
 

@@ -16,6 +16,9 @@ $engine = if (Get-Command podman -ErrorAction SilentlyContinue) { 'podman' }
           else { throw 'Neither podman nor docker was found on PATH.' }
 
 function Read-Port($name, $default) {
+    # A variable in the shell wins over .env, like Compose itself.
+    $fromEnv = [Environment]::GetEnvironmentVariable($name)
+    if ($fromEnv -match '^\d+$') { return [int]$fromEnv }
     $line = if (Test-Path .env) { Select-String -Path .env -Pattern "^$name=(\d+)\s*$" | Select-Object -First 1 }
     if ($line) { [int]$line.Matches[0].Groups[1].Value } else { $default }
 }
