@@ -1,0 +1,113 @@
+{
+  "params": {
+    "label": "E-control-run2",
+    "url": "ws://127.0.0.1:18081",
+    "rooms": 1,
+    "peers_per_room": 50,
+    "writers_per_room": 1,
+    "rate_per_writer_per_s": 200,
+    "payload_bytes": 2000,
+    "warmup_ns": 5000000000,
+    "window_ns": 30000000000,
+    "connect_concurrency": 64,
+    "stalled_peers_in_room0": 0,
+    "storm_at_ns": 0,
+    "storm_fraction": 0.5,
+    "health_url": "http://127.0.0.1:18081/healthz",
+    "floor": false
+  },
+  "generator_machine": {
+    "OS": "windows",
+    "Arch": "amd64",
+    "NumCPU": 16,
+    "GoVersion": "go1.27.1"
+  },
+  "peers": {
+    "target": 50,
+    "connected": 50,
+    "connect_failed": 0,
+    "connect_to_first_frame_ms": {
+      "count": 50,
+      "mean": 7.633,
+      "p50": 7.868,
+      "p90": 8.687,
+      "p95": 9.038,
+      "p99": 11.926,
+      "max": 11.84
+    },
+    "unexpected_disconnects": {}
+  },
+  "window_seconds": 30.0012405,
+  "updates_sent_in_window": 6000,
+  "deliveries_expected": 294000,
+  "deliveries_received": 294000,
+  "delivery_ratio": 1,
+  "updates_sent_per_s": 200,
+  "deliveries_per_s": 9799.6,
+  "latency_ms": {
+    "count": 294000,
+    "mean": 0.72,
+    "p50": 0.689,
+    "p90": 1.13,
+    "p95": 1.405,
+    "p99": 1.854,
+    "max": 3.11
+  },
+  "negative_latency_samples": 0,
+  "write_errors": 0,
+  "writer_ticks_skipped_no_connection": 0,
+  "join_replay_not_counted": {
+    "frames": 0,
+    "bytes": 0
+  },
+  "relay_healthz": {
+    "before": {
+      "compaction_requests": 0,
+      "compactions": 0,
+      "duplicates": 0,
+      "frames_in": 0,
+      "frames_out": 0,
+      "kicks": 0,
+      "peers": 0,
+      "pending_updates": 0,
+      "persist_dropped": 0,
+      "persist_errors": 0,
+      "persisted_updates": 0,
+      "rejected": 0,
+      "rooms": 0,
+      "viewer_writes_dropped": 0
+    },
+    "after": {
+      "compaction_requests": 0,
+      "compactions": 0,
+      "duplicates": 0,
+      "frames_in": 7000,
+      "frames_out": 343100,
+      "kicks": 0,
+      "peers": 50,
+      "pending_updates": 0,
+      "persist_dropped": 0,
+      "persist_errors": 0,
+      "persisted_updates": 0,
+      "rejected": 0,
+      "rooms": 1,
+      "viewer_writes_dropped": 0
+    },
+    "delta": {
+      "compaction_requests": 0,
+      "compactions": 0,
+      "duplicates": 0,
+      "frames_in": 7000,
+      "frames_out": 343100,
+      "kicks": 0,
+      "peers": 50,
+      "pending_updates": 0,
+      "persist_dropped": 0,
+      "persist_errors": 0,
+      "persisted_updates": 0,
+      "rejected": 0,
+      "rooms": 1,
+      "viewer_writes_dropped": 0
+    }
+  }
+}

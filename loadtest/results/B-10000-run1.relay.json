@@ -1,0 +1,25 @@
+{
+    "scenario":  "B-10000",
+    "run":  1,
+    "relay_args":  [
+                       "-addr",
+                       "127.0.0.1:18081",
+                       "-log-level",
+                       "warn"
+                   ],
+    "relay_process":  {
+                          "peak_working_set_mb":  1304.2,
+                          "peak_private_mb":  1375.7,
+                          "peak_threads":  28,
+                          "peak_handles":  10301,
+                          "mean_cpu_cores_busy":  5.11,
+                          "peak_cpu_cores_busy":  7.91,
+                          "samples":  60
+                      },
+    "host":  {
+                 "cpu":  "AMD Ryzen 7 7435HS                             ",
+                 "logical_processors":  16,
+                 "ram_gb":  15.8,
+                 "os":  "Microsoft Windows NT 10.0.26300.0"
+             }
+}

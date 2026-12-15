@@ -1,0 +1,42 @@
+goos: windows
+goarch: amd64
+pkg: edgesync/server/internal/protocol
+cpu: AMD Ryzen 7 7435HS                             
+BenchmarkParseUpdate/100B-16         	86854110	        14.46 ns/op	7124.29 MB/s	       0 B/op	       0 allocs/op
+BenchmarkParseUpdate/100B-16         	84219404	        14.28 ns/op	7213.98 MB/s	       0 B/op	       0 allocs/op
+BenchmarkParseUpdate/100B-16         	100000000	        12.06 ns/op	8539.67 MB/s	       0 B/op	       0 allocs/op
+BenchmarkParseUpdate/1KB-16          	86044944	        14.16 ns/op	70917.45 MB/s	       0 B/op	       0 allocs/op
+BenchmarkParseUpdate/1KB-16          	96802297	        13.90 ns/op	72229.85 MB/s	       0 B/op	       0 allocs/op
+BenchmarkParseUpdate/1KB-16          	83765539	        14.70 ns/op	68311.60 MB/s	       0 B/op	       0 allocs/op
+BenchmarkParseUpdate/100KB-16        	75119251	        16.48 ns/op	6067027.88 MB/s	       0 B/op	       0 allocs/op
+BenchmarkParseUpdate/100KB-16        	82958292	        16.74 ns/op	5974898.95 MB/s	       0 B/op	       0 allocs/op
+BenchmarkParseUpdate/100KB-16        	63223113	        15.88 ns/op	6298270.12 MB/s	       0 B/op	       0 allocs/op
+BenchmarkEncodeUpdate/100B-16        	13197921	        80.19 ns/op	1247.04 MB/s	     112 B/op	       1 allocs/op
+BenchmarkEncodeUpdate/100B-16        	15190200	        85.30 ns/op	1172.39 MB/s	     112 B/op	       1 allocs/op
+BenchmarkEncodeUpdate/100B-16        	15883288	        79.53 ns/op	1257.32 MB/s	     112 B/op	       1 allocs/op
+BenchmarkEncodeUpdate/1KB-16         	 2753964	       464.1 ns/op	2154.88 MB/s	    1024 B/op	       1 allocs/op
+BenchmarkEncodeUpdate/1KB-16         	 2265546	       525.0 ns/op	1904.70 MB/s	    1024 B/op	       1 allocs/op
+BenchmarkEncodeUpdate/1KB-16         	 2295883	       517.2 ns/op	1933.57 MB/s	    1024 B/op	       1 allocs/op
+BenchmarkEncodeUpdate/100KB-16       	   31372	     32116 ns/op	3113.76 MB/s	  106496 B/op	       1 allocs/op
+BenchmarkEncodeUpdate/100KB-16       	   35318	     31577 ns/op	3166.88 MB/s	  106496 B/op	       1 allocs/op
+BenchmarkEncodeUpdate/100KB-16       	   38750	     30629 ns/op	3264.86 MB/s	  106496 B/op	       1 allocs/op
+PASS
+ok  	edgesync/server/internal/protocol	28.002s
+goos: windows
+goarch: amd64
+pkg: edgesync/server/internal/hub
+cpu: AMD Ryzen 7 7435HS                             
+BenchmarkRoomFanOut/peers=2-16         	  627896	      1779 ns/op	      1779 ns/delivery	     615 B/op	       5 allocs/op
+BenchmarkRoomFanOut/peers=2-16         	  607668	      1713 ns/op	      1713 ns/delivery	     624 B/op	       5 allocs/op
+BenchmarkRoomFanOut/peers=2-16         	  619472	      1847 ns/op	      1847 ns/delivery	     619 B/op	       5 allocs/op
+BenchmarkRoomFanOut/peers=10-16        	  218652	      4781 ns/op	       531.2 ns/delivery	    2751 B/op	      37 allocs/op
+BenchmarkRoomFanOut/peers=10-16        	  217699	      4755 ns/op	       528.3 ns/delivery	    2748 B/op	      37 allocs/op
+BenchmarkRoomFanOut/peers=10-16        	  238506	      4833 ns/op	       537.0 ns/delivery	    2830 B/op	      37 allocs/op
+BenchmarkRoomFanOut/peers=50-16        	   71482	     14478 ns/op	       295.5 ns/delivery	   13667 B/op	     197 allocs/op
+BenchmarkRoomFanOut/peers=50-16        	   73652	     14943 ns/op	       305.0 ns/delivery	   13689 B/op	     197 allocs/op
+BenchmarkRoomFanOut/peers=50-16        	   73830	     14502 ns/op	       296.0 ns/delivery	   13688 B/op	     197 allocs/op
+BenchmarkRoomFanOut/peers=100-16       	   40384	     28713 ns/op	       290.0 ns/delivery	   27260 B/op	     397 allocs/op
+BenchmarkRoomFanOut/peers=100-16       	   36138	     29584 ns/op	       298.8 ns/delivery	   27259 B/op	     397 allocs/op
+BenchmarkRoomFanOut/peers=100-16       	   41528	     29141 ns/op	       294.4 ns/delivery	   27253 B/op	     397 allocs/op
+PASS
+ok  	edgesync/server/internal/hub	17.633s

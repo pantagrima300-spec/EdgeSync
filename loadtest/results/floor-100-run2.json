@@ -1,0 +1,64 @@
+{
+  "params": {
+    "label": "floor-100-run2",
+    "url": "ws://127.0.0.1:56697",
+    "rooms": 1,
+    "peers_per_room": 100,
+    "writers_per_room": 1,
+    "rate_per_writer_per_s": 20,
+    "payload_bytes": 100,
+    "warmup_ns": 5000000000,
+    "window_ns": 20000000000,
+    "connect_concurrency": 64,
+    "stalled_peers_in_room0": 0,
+    "storm_at_ns": 0,
+    "storm_fraction": 0.5,
+    "health_url": "",
+    "floor": true
+  },
+  "generator_machine": {
+    "OS": "windows",
+    "Arch": "amd64",
+    "NumCPU": 16,
+    "GoVersion": "go1.27.1"
+  },
+  "peers": {
+    "target": 100,
+    "connected": 100,
+    "connect_failed": 0,
+    "connect_to_first_frame_ms": {
+      "count": 100,
+      "mean": 22.571,
+      "p50": 22.034,
+      "p90": 27.944,
+      "p95": 28.503,
+      "p99": 34.745,
+      "max": 35.151
+    },
+    "unexpected_disconnects": {}
+  },
+  "window_seconds": 20.0029048,
+  "updates_sent_in_window": 400,
+  "deliveries_expected": 39600,
+  "deliveries_received": 39600,
+  "delivery_ratio": 1,
+  "updates_sent_per_s": 20,
+  "deliveries_per_s": 1979.7,
+  "latency_ms": {
+    "count": 39600,
+    "mean": 1.294,
+    "p50": 1.248,
+    "p90": 1.891,
+    "p95": 2.215,
+    "p99": 4.093,
+    "max": 7.24
+  },
+  "negative_latency_samples": 0,
+  "write_errors": 0,
+  "writer_ticks_skipped_no_connection": 0,
+  "join_replay_not_counted": {
+    "frames": 0,
+    "bytes": 0
+  },
+  "relay_healthz": {}
+}

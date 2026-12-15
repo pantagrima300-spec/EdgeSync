@@ -18,7 +18,7 @@ Everything you type is saved on your device first; a Go relay then shares change
 
 Built milestone by milestone; each is tested as described below. **Not verified:** sign-in against a real Supabase
 project (tests use locally signed tokens and a fake provider), Docker itself (containers were built and run with
-Podman, with Docker Compose v5.8.1 as the compose provider), large-scale load (M5 is not done), and behaviour behind HTTPS.
+Podman, with Docker Compose v5.8.1 as the compose provider), load beyond one laptop (see `loadtest/README.md` for what was measured and how far it can be trusted), and behaviour behind HTTPS.
 
 ## Quickstart 1: local only (no accounts, no Docker)
 
@@ -62,6 +62,7 @@ before anyone else uses it (an `https://` page needs `wss://`).
 | `cd client; npm test` | CRDT logic, persistence, sync client, auth/REST client, UI (jsdom, fake relay, fake sign-in) | Node |
 | `cd server; go test ./... -race` | hub, protocol, auth, server, storage | Go + a C compiler for `-race`; DB tests skip without a database |
 | `.\scripts\dev-db.ps1 start` then set the printed variable | throwaway Postgres for the database tests | Podman |
+| `.\scripts\loadtest.ps1 -Scenario B-1000 -Run 1` | load scenarios against a real relay (results in `loadtest/`) | Go |
 | `cd client; npm run test:e2e` | real relay binary + real Postgres + real clients: sync, persistence, compaction, auth, token refresh | Go, the throwaway DB |
 
 Database tests are skipped, not failed, without `EDGESYNC_TEST_DATABASE_URL`; set `EDGESYNC_REQUIRE_DB=1` to make a skip an error.
@@ -79,5 +80,5 @@ compose.yaml, .env.example
 ## Known limits
 
 No rate limiting; one relay process per database; role changes apply at the next connection or token expiry; no
-member-invitation UI (add rows to `workspace_members`); no load test yet. The full list is in `docs/protocol.md`
+member-invitation UI (add rows to `workspace_members`); load numbers come from one laptop with synthetic messages. The full list is in `docs/protocol.md`
 and `docs/auth.md`.

@@ -76,7 +76,7 @@ measured and recorded in `docs/benchmarks.md` with the test environment.
 | M4d JWT auth, membership, roles, REST workspaces, authenticated snapshot | done; tested with locally signed tokens, NOT yet against a real Supabase project |
 | M4e client sign-in (Supabase SDK behind an interface), workspace list over REST, token refresh, read-only viewers, offline list cache | done; tested with a fake provider and locally signed tokens, NOT against a real Supabase project (docs/auth.md) |
 | M4f containers, compose, README | images built and run with Podman and checked (non-root, read-only fs, no secrets in layers, data survives a relay container re-create); `podman compose` (Docker Compose v5.8.1 as provider) brought the stack up, passed `stack.ps1 smoke`, and kept data across `down`/`up`; not run with Docker itself |
-| M5 load test, benchmarks, README | pending |
+| M5 load test, benchmarks | done: generator (`server/cmd/loadtest`), 14 scenarios x 1-3 runs, Go micro-benchmarks, results in `loadtest/`; single laptop, synthetic payloads, no failure point found up to 10,000 peers |
 
 Database tests run against a throwaway Postgres (see `scripts/dev-db.ps1`); containers are
 verified with Podman, not Docker. No Supabase project exists yet: real sign-in is unverified (see docs/auth.md).

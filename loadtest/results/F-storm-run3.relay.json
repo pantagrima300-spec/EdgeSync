@@ -1,0 +1,25 @@
+{
+    "scenario":  "F-storm",
+    "run":  3,
+    "relay_args":  [
+                       "-addr",
+                       "127.0.0.1:18081",
+                       "-log-level",
+                       "warn"
+                   ],
+    "relay_process":  {
+                          "peak_working_set_mb":  66.1,
+                          "peak_private_mb":  105.4,
+                          "peak_threads":  19,
+                          "peak_handles":  730,
+                          "mean_cpu_cores_busy":  0.33,
+                          "peak_cpu_cores_busy":  1.87,
+                          "samples":  62
+                      },
+    "host":  {
+                 "cpu":  "AMD Ryzen 7 7435HS                             ",
+                 "logical_processors":  16,
+                 "ram_gb":  15.8,
+                 "os":  "Microsoft Windows NT 10.0.26300.0"
+             }
+}
