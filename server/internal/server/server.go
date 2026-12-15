@@ -64,6 +64,12 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /healthz", s.handleHealth)
 	if s.hub.CompactionEnabled() {
 		mux.HandleFunc("POST /api/workspaces/{workspaceId}/snapshot", s.handleSnapshot)
+		mux.HandleFunc("OPTIONS /api/workspaces/{workspaceId}/snapshot", s.handlePreflight)
+	}
+	if s.cfg.Auth != nil {
+		mux.HandleFunc("GET /api/workspaces", s.handleListWorkspaces)
+		mux.HandleFunc("POST /api/workspaces", s.handleCreateWorkspace)
+		mux.HandleFunc("OPTIONS /api/workspaces", s.handlePreflight)
 	}
 	return mux
 }
@@ -82,18 +88,27 @@ func (s *Server) handleWS(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "shutting down", http.StatusServiceUnavailable)
 		return
 	}
-	// Does the workspace exist? Asked BEFORE upgrading, so a wrong id is an ordinary HTTP 404 and
-	// no room is created for it.
-	pre, cancelPre := context.WithTimeout(r.Context(), 3*time.Second)
-	preErr := s.hub.Preflight(pre, id)
-	cancelPre()
-	switch {
-	case errors.Is(preErr, hub.ErrWorkspaceNotFound):
-		http.Error(w, "workspace not found", http.StatusNotFound)
-		return
-	case preErr != nil:
-		http.Error(w, "workspace storage unavailable", http.StatusServiceUnavailable)
-		return
+	// Who is this, and what may they do here? Decided BEFORE upgrading, so a refusal is an ordinary HTTP
+	// status (401 / 403 / 404 / 503) and no room is created for a stranger.
+	var access hub.Access
+	if s.cfg.Auth != nil {
+		var ok bool
+		if access, ok = s.admit(w, r, id); !ok {
+			return
+		}
+	} else {
+		// Does the workspace exist? A wrong id is an ordinary HTTP 404 and no room is created for it.
+		pre, cancelPre := context.WithTimeout(r.Context(), 3*time.Second)
+		preErr := s.hub.Preflight(pre, id)
+		cancelPre()
+		switch {
+		case errors.Is(preErr, hub.ErrWorkspaceNotFound):
+			http.Error(w, "workspace not found", http.StatusNotFound)
+			return
+		case preErr != nil:
+			http.Error(w, "workspace storage unavailable", http.StatusServiceUnavailable)
+			return
+		}
 	}
 
 	c, err := websocket.Accept(w, r, &websocket.AcceptOptions{
@@ -122,7 +137,7 @@ func (s *Server) handleWS(w http.ResponseWriter, r *http.Request) {
 
 	s.log.Info("peer connected", "workspace", id, "remote", r.RemoteAddr)
 	conn := &wsConn{c: c, closeTimeout: s.cfg.CloseTimeout}
-	err = s.hub.Serve(ctx, id, conn)
+	err = s.hub.ServeAs(ctx, id, conn, access)
 
 	cancel()
 	pinger.Wait() // no goroutine of this connection outlives the handler
@@ -182,6 +197,8 @@ type healthResponse struct {
 	PersistErrors  int64  `json:"persist_errors"`
 	PersistDropped int64  `json:"persist_dropped"`
 	Pending        int64  `json:"pending_updates"`
+	ViewerWrites   int64  `json:"viewer_writes_dropped"`
+	Auth           string `json:"auth"`
 	Barriers       int64  `json:"compaction_requests"`
 	Compactions    int64  `json:"compactions"`
 }
@@ -194,7 +211,10 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 		Kicks: st.Kicks, Rejected: st.Rejected, Duplicates: st.Duplicates,
 		Persistence: "off", Persisted: st.Persisted, PersistErrors: st.PersistErrors,
 		PersistDropped: st.PersistDropped, Pending: st.Pending,
-		Barriers: st.Barriers, Compactions: st.Compactions,
+		Barriers: st.Barriers, Compactions: st.Compactions, ViewerWrites: st.ViewerWrites, Auth: "off",
+	}
+	if s.cfg.Auth != nil {
+		resp.Auth = "on"
 	}
 	if s.hub.PersistenceEnabled() {
 		ping, cancel := context.WithTimeout(r.Context(), time.Second)

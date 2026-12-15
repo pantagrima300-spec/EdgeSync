@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"os"
 	"sort"
+	"strings"
 	"sync"
 	"testing"
 	"testing/fstest"
@@ -570,5 +571,116 @@ func TestExistsAndLoadDistinguishUnknownFromEmpty(t *testing.T) {
 	}
 	if st, err := s.Load(ctx, ws); err != nil || len(st.Updates) != 0 {
 		t.Fatalf("an existing, empty workspace must load fine: %+v err=%v", st, err)
+	}
+}
+
+func newUser(t *testing.T) string {
+	t.Helper()
+	var id string
+	if err := rawPool(t).QueryRow(context.Background(), `select gen_random_uuid()::text`).Scan(&id); err != nil {
+		t.Fatal(err)
+	}
+	return id
+}
+
+func addMember(t *testing.T, ws, user, role string) {
+	t.Helper()
+	if _, err := rawPool(t).Exec(context.Background(),
+		`insert into workspace_members (workspace_id, user_id, role) values ($1::uuid, $2::uuid, $3)`, ws, user, role); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestRoleReflectsMembershipOwnershipAndNothingElse(t *testing.T) {
+	st := testStore(t)
+	ctx := context.Background()
+	owner, editor, viewer, stranger := newUser(t), newUser(t), newUser(t), newUser(t)
+	ws, err := st.CreateWorkspace(ctx, owner, "roles")
+	if err != nil {
+		t.Fatal(err)
+	}
+	addMember(t, ws, editor, "editor")
+	addMember(t, ws, viewer, "viewer")
+
+	for user, want := range map[string]string{owner: "owner", editor: "editor", viewer: "viewer", stranger: ""} {
+		got, err := st.Role(ctx, ws, user)
+		if err != nil || got != want {
+			t.Errorf("role of %s = %q (err %v), want %q", user, got, err, want)
+		}
+	}
+	// A workspace row whose owner has no membership row (seeded by hand) still has that owner.
+	hand := newUser(t)
+	var seeded string
+	if err := rawPool(t).QueryRow(ctx, `insert into workspaces (owner_id, title) values ($1::uuid, 'seeded') returning id::text`, hand).Scan(&seeded); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := st.Role(ctx, seeded, hand); got != "owner" {
+		t.Errorf("owner_id without a membership row: role %q, want owner", got)
+	}
+	// Garbage ids and unknown workspaces are "not a member", never an error and never a role.
+	for _, c := range [][2]string{{"nope", owner}, {ws, "nope"}, {"00000000-0000-4000-8000-000000000000", owner}, {"", ""}} {
+		if got, err := st.Role(ctx, c[0], c[1]); err != nil || got != "" {
+			t.Errorf("role(%q,%q) = %q, %v; want empty and no error", c[0], c[1], got, err)
+		}
+	}
+}
+
+func TestCreateWorkspaceValidatesAndMakesTheOwnerAMember(t *testing.T) {
+	st := testStore(t)
+	ctx := context.Background()
+	owner := newUser(t)
+
+	for name, title := range map[string]string{"empty": "", "201 chars": strings.Repeat("a", 201)} {
+		if _, err := st.CreateWorkspace(ctx, owner, title); !errors.Is(err, storage.ErrInvalidTitle) {
+			t.Errorf("%s: err = %v, want ErrInvalidTitle", name, err)
+		}
+	}
+	// The limit counts characters, not bytes: 200 two-byte characters are fine.
+	if _, err := st.CreateWorkspace(ctx, owner, strings.Repeat("é", 200)); err != nil {
+		t.Errorf("200 multi-byte characters rejected: %v", err)
+	}
+	if _, err := st.CreateWorkspace(ctx, "not-a-uuid", "x"); err == nil {
+		t.Error("a non-UUID owner was accepted")
+	}
+	id, err := st.CreateWorkspace(ctx, owner, "mine")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var n int
+	if err := rawPool(t).QueryRow(ctx,
+		`select count(*) from workspace_members where workspace_id = $1::uuid and user_id = $2::uuid and role = 'owner'`, id, owner).Scan(&n); err != nil || n != 1 {
+		t.Fatalf("owner membership rows = %d (%v), want 1", n, err)
+	}
+	if ok, _ := st.Exists(ctx, id); !ok {
+		t.Fatal("created workspace does not exist")
+	}
+}
+
+func TestListWorkspacesReturnsOnlyTheUsersOwnNewestFirst(t *testing.T) {
+	st := testStore(t)
+	ctx := context.Background()
+	me, other := newUser(t), newUser(t)
+	first, _ := st.CreateWorkspace(ctx, me, "first")
+	time.Sleep(5 * time.Millisecond)
+	second, _ := st.CreateWorkspace(ctx, me, "second")
+	theirs, _ := st.CreateWorkspace(ctx, other, "theirs")
+	addMember(t, theirs, me, "viewer")
+
+	got, err := st.ListWorkspaces(ctx, me)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 3 {
+		t.Fatalf("got %d workspaces, want 3: %+v", len(got), got)
+	}
+	// Newest first: theirs (shared with me) was created last, then second, then first.
+	if got[0].ID != theirs || got[0].Role != "viewer" || got[1].ID != second || got[1].Role != "owner" || got[2].ID != first {
+		t.Fatalf("order/roles wrong: %+v", got)
+	}
+	if empty, err := st.ListWorkspaces(ctx, newUser(t)); err != nil || len(empty) != 0 {
+		t.Fatalf("stranger sees %v (%v)", empty, err)
+	}
+	if none, err := st.ListWorkspaces(ctx, "not-a-uuid"); err != nil || len(none) != 0 {
+		t.Fatalf("garbage id: %v, %v", none, err)
 	}
 }

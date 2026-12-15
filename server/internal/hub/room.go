@@ -312,6 +312,12 @@ func (r *room) handleFrame(from *peer, f protocol.Frame) {
 			// ordered stream, and a relay cannot compute a diff anyway.
 			r.stats.ignored.Add(1)
 		case protocol.SyncStep2, protocol.SyncUpdate:
+			if from.viewer {
+				// Read-only member. Dropping (not kicking) keeps an honest client that merely has local
+				// edits connected; the edits stay on its device and never reach anyone else.
+				r.stats.viewerWrites.Add(1)
+				return
+			}
 			r.handleUpdate(from, f.Payload)
 		}
 	case protocol.TypeAwareness:

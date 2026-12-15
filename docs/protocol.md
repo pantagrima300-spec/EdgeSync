@@ -113,7 +113,47 @@ logged yet. Replay is idempotent and the vector describes exactly the uploaded s
 
 **What the relay cannot check:** that the snapshot really contains the retired rows. A buggy or malicious
 client could drop data. Mitigations: the token (only a connected peer that was asked can try), the opt-in flag,
-and 24 h retention of retired rows (recovery is manual: nothing automatic restores them yet).
+and 24 h retention of retired rows (recovery is manual: nothing automatic restores them yet). With
+authentication on, the caller must also be a signed-in owner/editor of the workspace.
+
+## Authentication and roles (M4d; needs a database)
+Off by default (local mode, as in M3/M4c). On when the relay has a key source: `EDGESYNC_JWT_SECRET`
+(HS256 shared secret, **environment only**, never a flag) and/or `-jwks-url` (RS256/ES256 public keys), plus
+`-jwt-issuer` to pin the issuer. Authentication without a database is refused at startup, and a
+database-backed relay on a non-loopback address without authentication is refused unless `-insecure`.
+
+**Tokens** are Supabase access tokens. The accepted algorithms are an allow-list set by the operator's
+configuration, never by the token: HS256 verifies only with the shared secret, RS256/ES256 only with a key
+of the matching type from the JWKS (looked up by `kid`), `alg: none` and everything else is refused.
+`exp` is required (5 s leeway), `aud` must be `authenticated`, `iss` must match when configured, `sub`
+must be present. The JWKS is cached (10 min), refreshed on an unknown `kid` at most every 30 s, and the last
+good set keeps working through an outage. Verification errors are deliberately uniform.
+
+**WebSocket:** `/ws/{uuid}?token=<jwt>` (browsers cannot set headers on a WebSocket; `Authorization: Bearer`
+also works for other clients). Everything is decided BEFORE the upgrade, as an ordinary HTTP status:
+401 missing/invalid/expired token, 403 valid token but not a member, 404 unknown workspace, 503 identity
+keys or database unavailable. The relay never logs the URL or any token.
+
+**Roles** (from `workspace_members`; a workspace's `owner_id` counts as owner): `owner` and `editor` read and
+write; `viewer` reads and shows presence. A viewer's `Update`/`SyncStep2` frames are **dropped** (not
+broadcast, not stored, counted in `viewer_writes_dropped`) and the connection stays open; a viewer is not
+sent the relay's Step1 and is never asked for a snapshot. Dropping rather than disconnecting means an honest
+read-only client with local edits is not stuck in a reconnect loop; those edits stay on its device.
+
+**Token lifetime:** a socket is closed with **4401** when its token's `exp` passes. y-websocket treats
+4400-4499 as terminal, and `crdt/sync.ts` shows `blocked` ("sign-in expired") until the app calls
+`setToken(fresh)` then `retry()`. A browser cannot see the HTTP status of a refused upgrade (it just sees a
+failed connection), so the client should check access through the REST API before connecting (M4e).
+
+**REST** (only when authentication is on; `Authorization: Bearer`; CORS preflight answered for allowed origins):
+`GET /api/workspaces` -> `{"workspaces":[{id,title,role,created_at}]}`;
+`POST /api/workspaces {"title"}` -> 201 with the new workspace (the caller becomes owner; title 1-200 characters).
+**Snapshot upload** additionally requires `Authorization: Bearer` from an owner/editor (401/403), on top of the
+one-time barrier token.
+
+**Not covered (documented limits):** membership changes and revoked users take effect at the next connect
+(bounded by token lifetime); no member-invitation API yet (add rows to `workspace_members`); no rate limiting;
+**not verified against a real Supabase project** (tokens in the tests are signed locally).
 
 ## Limits (defaults; configurable by flag or `EDGESYNC_*` env)
 | Limit | Value |
@@ -149,7 +189,8 @@ and 24 h retention of retired rows (recovery is manual: nothing automatic restor
    `SyncStep2` arrives before our frame is refused. The relay half of the lasting fix is done (M4c: Step1 carries the snapshot's vector, so a
    reconnect pushes only the edits since the snapshot). **Still open:** the client keeps gating on the size of its
    whole state, so a workspace that is already over the limit stays `blocked`.
-3. **No authorization or rate limiting.** Loopback bind and the Origin check are the only guards. With
-   compaction on, that includes the snapshot endpoint (see "What the relay cannot check").
+3. **No rate limiting.** Without authentication (local mode) the loopback bind and the Origin check are
+   the only guards; with it, see "Authentication and roles". A signed-in editor can still send updates as
+   fast as the per-peer limits allow, and compaction trusts the asked client (see "What the relay cannot check").
    One relay process per database: the compaction watermark assumes this relay is the only writer.
 4. **The client's `synced` is not durability.** It only means the exchange with the relay finished.

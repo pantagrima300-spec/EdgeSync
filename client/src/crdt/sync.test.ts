@@ -313,3 +313,65 @@ describe('compaction (answering a snapshot request from the relay)', () => {
     expect(snapshotUrlFor('wss://relay.example/edge/ws/', 'a b')).toBe('https://relay.example/edge/api/workspaces/a%20b/snapshot')
   })
 })
+
+describe('access tokens', () => {
+  const tokenOf = (url: string) => new URLSearchParams(url.split('?')[1] ?? '').get('token')
+
+  it('sends the token as a query parameter and sends none when no token is configured', async () => {
+    const withToken = client(uniqueRoom(), { token: 'tok-1' })
+    await waitFor(() => status(withToken) === 'synced', 'synced with a token')
+    expect(tokenOf(relay.urls[0])).toBe('tok-1')
+
+    const before = relay.urls.length
+    const plain = client(uniqueRoom())
+    await waitFor(() => status(plain) === 'synced', 'synced without a token')
+    expect(relay.urls[before]).not.toContain('token=')
+  })
+
+  it('uses a replaced token on the next reconnect', async () => {
+    const c = client(uniqueRoom(), { token: 'old' })
+    await waitFor(() => status(c) === 'synced', 'synced')
+    c.sync.setToken('fresh')
+    relay.dropAll()
+    await waitFor(() => relay.urls.length >= 2, 'a reconnect')
+    expect(tokenOf(relay.urls[relay.urls.length - 1])).toBe('fresh')
+  })
+
+  it('treats close 4401 (token expired) as terminal: blocked with a sign-in message, then resumes after setToken + retry', async () => {
+    const c = client(uniqueRoom(), { token: 'expiring' })
+    await waitFor(() => status(c) === 'synced', 'synced')
+    const accepted = relay.accepted()
+
+    relay.closeAll(4401, 'token expired')
+    await waitFor(() => status(c) === 'blocked', 'blocked after 4401')
+    expect(c.sync.getState().detail).toMatch(/sign-in expired/i)
+    await new Promise((r) => setTimeout(r, 700)) // longer than the test backoff: it must not reconnect by itself
+    expect(relay.accepted()).toBe(accepted)
+
+    c.sync.setToken('renewed')
+    c.sync.retry()
+    await waitFor(() => status(c) === 'synced', 'synced again')
+    expect(tokenOf(relay.urls[relay.urls.length - 1])).toBe('renewed')
+  })
+
+  it('puts the current token on snapshot uploads as a Bearer header', async () => {
+    const calls: Array<{ headers: Record<string, string> }> = []
+    const fetchImpl = ((_url: string, init: RequestInit) => {
+      calls.push({ headers: init.headers as Record<string, string> })
+      return Promise.resolve(new Response('{}'))
+    }) as typeof fetch
+    const room = uniqueRoom()
+    const c = client(room, { token: 'first', fetchImpl })
+    await waitFor(() => status(c) === 'synced', 'synced')
+    c.sync.setToken('second')
+    relay.sendBarrier(room, new Uint8Array(16).fill(7))
+    await waitFor(() => calls.length === 1, 'an upload')
+    expect(calls[0].headers.Authorization).toBe('Bearer second')
+
+    const none = client(uniqueRoom(), { fetchImpl })
+    await waitFor(() => status(none) === 'synced', 'synced')
+    relay.sendBarrier(none.ws.workspaceId, new Uint8Array(16).fill(7))
+    await waitFor(() => calls.length === 2, 'an unauthenticated upload')
+    expect(calls[1].headers.Authorization).toBeUndefined()
+  })
+})

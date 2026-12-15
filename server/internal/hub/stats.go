@@ -21,6 +21,7 @@ type stats struct {
 	pending        atomic.Int64 // gauge: updates waiting for the store
 	degraded       atomic.Int64 // gauge: rooms currently retrying a failing store
 
+	viewerWrites      atomic.Int64 // update frames from read-only peers that were dropped
 	barriers          atomic.Int64 // compaction requests sent to a client
 	compactions       atomic.Int64 // snapshots stored
 	compactionsFailed atomic.Int64 // uploads the store or the relay refused
@@ -34,6 +35,7 @@ type StatsSnapshot struct {
 	Loads, LoadFailures, Persisted, PersistErrors, PersistDropped int64
 	Pending, Degraded                                             int64
 	Barriers, Compactions, CompactionsFailed                      int64
+	ViewerWrites                                                  int64
 }
 
 func (s *stats) snapshot() StatsSnapshot {
@@ -55,6 +57,7 @@ func (s *stats) snapshot() StatsSnapshot {
 		Pending:        s.pending.Load(),
 		Degraded:       s.degraded.Load(),
 
+		ViewerWrites:      s.viewerWrites.Load(),
 		Barriers:          s.barriers.Load(),
 		Compactions:       s.compactions.Load(),
 		CompactionsFailed: s.compactionsFailed.Load(),

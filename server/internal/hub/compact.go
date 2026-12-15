@@ -83,7 +83,7 @@ func (r *room) maybeBarrier() {
 	}
 	var target *peer
 	for p := range r.peers {
-		if !p.dead.Load() {
+		if !p.dead.Load() && !p.viewer { // a viewer's snapshot would be refused anyway
 			target = p
 			break
 		}

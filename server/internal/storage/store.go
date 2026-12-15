@@ -17,6 +17,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"time"
+	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -318,4 +320,105 @@ func (s *Store) PurgeRetired(ctx context.Context, olderThanSeconds int64) (int64
 		return 0, fmt.Errorf("storage: purge: %w", err)
 	}
 	return tag.RowsAffected(), nil
+}
+
+// ---- directory: who may do what (M4d) ----
+
+// Roles a workspace member can have (the CHECK in workspace_members).
+const (
+	RoleOwner  = "owner"
+	RoleEditor = "editor"
+	RoleViewer = "viewer"
+)
+
+// ErrInvalidTitle is returned for a workspace title the schema would reject.
+var ErrInvalidTitle = errors.New("storage: title must be 1 to 200 characters")
+
+// Workspace is one entry of a user's workspace list.
+type Workspace struct {
+	ID        string
+	Title     string
+	Role      string
+	CreatedAt time.Time
+}
+
+// Role returns the user's role in the workspace, or "" when they are not a member (or the ids are
+// not UUIDs). The workspace's owner_id counts as owner even without a membership row, so a
+// workspace seeded by hand still has an owner.
+func (s *Store) Role(ctx context.Context, workspaceID, userID string) (string, error) {
+	var role string
+	err := s.pool.QueryRow(ctx, `
+		select coalesce(
+		    (select m.role from workspace_members m where m.workspace_id = w.id and m.user_id = $2::uuid),
+		    case when w.owner_id = $2::uuid then 'owner' end,
+		    '')
+		  from workspaces w where w.id = $1::uuid`, workspaceID, userID).Scan(&role)
+	switch {
+	case errors.Is(err, pgx.ErrNoRows), isCode(err, "22P02"):
+		return "", nil
+	case err != nil:
+		return "", fmt.Errorf("storage: look up role: %w", err)
+	}
+	return role, nil
+}
+
+// CreateWorkspace creates a workspace owned by ownerID, with the owner's membership row, in one
+// transaction, and returns its id.
+func (s *Store) CreateWorkspace(ctx context.Context, ownerID, title string) (string, error) {
+	if n := utf8.RuneCountInString(title); n < 1 || n > 200 {
+		return "", ErrInvalidTitle
+	}
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return "", fmt.Errorf("storage: begin create workspace: %w", err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	var id string
+	if err := tx.QueryRow(ctx,
+		`insert into workspaces (owner_id, title) values ($1::uuid, $2) returning id::text`, ownerID, title).Scan(&id); err != nil {
+		if isCode(err, "22P02") {
+			return "", ErrNoWorkspace // not a UUID owner: nothing sensible to create
+		}
+		return "", fmt.Errorf("storage: create workspace: %w", err)
+	}
+	if _, err := tx.Exec(ctx,
+		`insert into workspace_members (workspace_id, user_id, role) values ($1::uuid, $2::uuid, 'owner')`, id, ownerID); err != nil {
+		return "", fmt.Errorf("storage: add owner membership: %w", err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return "", fmt.Errorf("storage: commit create workspace: %w", err)
+	}
+	return id, nil
+}
+
+// ListWorkspaces returns the workspaces the user belongs to (by membership or ownership), newest first.
+func (s *Store) ListWorkspaces(ctx context.Context, userID string) ([]Workspace, error) {
+	rows, err := s.pool.Query(ctx, `
+		select w.id::text, w.title, coalesce(m.role, 'owner'), w.created_at
+		  from workspaces w
+		  left join workspace_members m on m.workspace_id = w.id and m.user_id = $1::uuid
+		 where m.user_id is not null or w.owner_id = $1::uuid
+		 order by w.created_at desc, w.id`, userID)
+	if err != nil {
+		if isCode(err, "22P02") {
+			return nil, nil
+		}
+		return nil, fmt.Errorf("storage: list workspaces: %w", err)
+	}
+	defer rows.Close()
+	var out []Workspace
+	for rows.Next() {
+		var w Workspace
+		if err := rows.Scan(&w.ID, &w.Title, &w.Role, &w.CreatedAt); err != nil {
+			return nil, fmt.Errorf("storage: scan workspace: %w", err)
+		}
+		out = append(out, w)
+	}
+	if err := rows.Err(); err != nil {
+		if isCode(err, "22P02") { // pgx reports a bad UUID while reading rows, not from Query
+			return nil, nil
+		}
+		return nil, fmt.Errorf("storage: read workspaces: %w", err)
+	}
+	return out, nil
 }

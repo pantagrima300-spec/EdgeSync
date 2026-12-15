@@ -29,6 +29,10 @@ export interface FakeRelay {
   setMaxFrame(bytes: number): void
   /** Send the relay's compaction request (frame type 100 + token) to every socket in a room. */
   sendBarrier(room: string, token: Uint8Array): void
+  /** Request URLs (path + query) of every accepted connection, oldest first. */
+  readonly urls: string[]
+  /** Close every socket in every room with this code (e.g. 4401, as the Go relay does when a token expires). */
+  closeAll(code: number, reason?: string): void
   dropAll(): void
   stop(): Promise<void>
 }
@@ -81,6 +85,10 @@ export async function startFakeRelay(opts: { maxFrameBytes?: number } = {}): Pro
       frame.set(token, 1)
       for (const ws of rooms.get(room) ?? []) if (ws.readyState === ws.OPEN) ws.send(frame)
     },
+    urls: [],
+    closeAll(code, reason = '') {
+      for (const set of rooms.values()) for (const ws of set) ws.close(code, reason)
+    },
     dropAll() {
       for (const set of rooms.values()) for (const ws of set) ws.terminate()
     },
@@ -96,6 +104,7 @@ export async function startFakeRelay(opts: { maxFrameBytes?: number } = {}): Pro
       return
     }
     acceptedCount++
+    relay.urls.push(req.url ?? '')
     const room = decodeURIComponent((req.url ?? '/').split('?')[0].slice(1))
     const set = rooms.get(room) ?? new Set()
     rooms.set(room, set)

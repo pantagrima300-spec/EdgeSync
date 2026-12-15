@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"edgesync/server/internal/hub"
+	"edgesync/server/internal/server"
 	"edgesync/server/internal/storage"
 )
 
@@ -66,6 +67,33 @@ func (a hubStore) AppendBatch(ctx context.Context, id string, batch [][]byte) (i
 	default:
 		return 0, err
 	}
+}
+
+// directory adapts storage.Store to server.Directory (membership, workspace creation and listing).
+type directory struct{ s *storage.Store }
+
+func (d directory) Role(ctx context.Context, ws, user string) (string, error) {
+	return d.s.Role(ctx, ws, user)
+}
+
+func (d directory) CreateWorkspace(ctx context.Context, owner, title string) (string, error) {
+	id, err := d.s.CreateWorkspace(ctx, owner, title)
+	if errors.Is(err, storage.ErrInvalidTitle) {
+		return "", server.ErrInvalidTitle
+	}
+	return id, err
+}
+
+func (d directory) ListWorkspaces(ctx context.Context, user string) ([]server.WorkspaceInfo, error) {
+	list, err := d.s.ListWorkspaces(ctx, user)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]server.WorkspaceInfo, 0, len(list))
+	for _, w := range list {
+		out = append(out, server.WorkspaceInfo{ID: w.ID, Title: w.Title, Role: w.Role, CreatedAt: w.CreatedAt})
+	}
+	return out, nil
 }
 
 // openStore connects to Postgres and optionally applies the embedded migrations. Errors are

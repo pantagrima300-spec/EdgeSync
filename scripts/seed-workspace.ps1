@@ -1,6 +1,7 @@
 <#
 .SYNOPSIS  Creates a workspace row in the throwaway test database and prints its UUID.
-           Until sign-in and workspace creation exist (M4d/M4e), this is how a workspace comes to exist.
+           For a relay WITHOUT authentication (local mode). With authentication on, create workspaces through
+           POST /api/workspaces: a hand-seeded workspace has a random owner and nobody could join it.
 .EXAMPLE   $env:VITE_WORKSPACE_ID = .\scripts\seed-workspace.ps1
 #>
 $env:MSYS_NO_PATHCONV = '1'

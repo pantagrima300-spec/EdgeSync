@@ -5,6 +5,7 @@ import (
 	"errors"
 	"log/slog"
 	"sync"
+	"time"
 )
 
 // Hub routes connections to per-workspace rooms.
@@ -68,6 +69,23 @@ func (h *Hub) Stats() StatsSnapshot { return h.stats.snapshot() }
 // The returned error is non-nil only when the hub ended the connection (join refused, or
 // a policy kick such as a slow consumer); an ordinary client disconnect returns nil.
 func (h *Hub) Serve(ctx context.Context, workspaceID string, conn Conn) error {
+	return h.ServeAs(ctx, workspaceID, conn, Access{})
+}
+
+// Role names the hub understands. Anything else (including "") means "may write".
+const RoleViewer = "viewer"
+
+// Access is what the transport layer decided about a connection before handing it over.
+type Access struct {
+	// Role is "viewer" for read-only access; any other value (or "") may write.
+	Role string
+	// Expires, when set, closes the connection with CloseTokenExpired at that instant: a socket must
+	// not outlive the token that authorized it.
+	Expires time.Time
+}
+
+// ServeAs is Serve for an authenticated connection.
+func (h *Hub) ServeAs(ctx context.Context, workspaceID string, conn Conn, acc Access) error {
 	h.mu.Lock()
 	if h.closing {
 		h.mu.Unlock()
@@ -80,11 +98,21 @@ func (h *Hub) Serve(ctx context.Context, workspaceID string, conn Conn) error {
 
 	p := newPeer(ctx, conn, &h.cfg, &h.stats)
 	defer p.cancel(nil)
+	p.viewer = acc.Role == RoleViewer
+	if !acc.Expires.IsZero() {
+		expiry := time.AfterFunc(time.Until(acc.Expires), func() { p.kick(CloseTokenExpired, "token expired") })
+		defer expiry.Stop()
+	}
 
 	r, err := h.join(workspaceID, p)
 	if err != nil {
 		code, reason := CloseTryAgainLater, err.Error()
+		var policy *CloseError
 		switch {
+		case errors.As(context.Cause(p.ctx), &policy):
+			// The peer was kicked while it was still joining (for example its token had just expired):
+			// say so, instead of a generic "try again" that would make the client retry with the same token.
+			code, reason = policy.Code, policy.Reason
 		case errors.Is(err, ErrShuttingDown):
 			code = CloseGoingAway
 		case errors.Is(err, ErrWorkspaceNotFound):

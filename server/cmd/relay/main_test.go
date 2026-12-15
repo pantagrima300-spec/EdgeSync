@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"io"
 	"net"
 	"net/http"
@@ -14,6 +15,7 @@ import (
 	"time"
 
 	"github.com/coder/websocket"
+	"github.com/golang-jwt/jwt/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -324,5 +326,179 @@ func TestCompactionIsOffByDefaultAndNeedsADatabase(t *testing.T) {
 	}
 	if _, err := parseConfig([]string{"-retain-retired", "0s"}, noEnv, io.Discard); err == nil {
 		t.Fatal("a zero retention would purge rows the moment they are retired and must be refused")
+	}
+}
+
+func TestAuthFlagsAndTheirRules(t *testing.T) {
+	db := map[string]string{"EDGESYNC_DATABASE_URL": "postgres://u:p@127.0.0.1:1/db"}
+	if _, err := parseConfig(nil, envOf(map[string]string{"EDGESYNC_JWT_SECRET": "some-long-enough-secret-value"}), io.Discard); err == nil {
+		t.Error("a JWT secret without a database was accepted")
+	}
+	if _, err := parseConfig([]string{"-jwks-url", "https://keys.example/jwks"}, noEnv, io.Discard); err == nil {
+		t.Error("a JWKS URL without a database was accepted")
+	}
+	if _, err := parseConfig([]string{"-jwt-issuer", "https://x"}, envOf(db), io.Discard); err == nil {
+		t.Error("an issuer without any key source was accepted")
+	}
+	// The secret is deliberately not a flag: it would be visible in the process list.
+	if _, err := parseConfig([]string{"-jwt-secret", "abc"}, envOf(db), io.Discard); err == nil {
+		t.Error("a -jwt-secret flag exists; the secret must come from the environment only")
+	}
+	env := map[string]string{"EDGESYNC_DATABASE_URL": db["EDGESYNC_DATABASE_URL"], "EDGESYNC_JWT_SECRET": "some-long-enough-secret-value"}
+	opts, err := parseConfig([]string{"-jwt-issuer", "https://x/auth/v1", "-insecure"}, envOf(env), io.Discard)
+	if err != nil || opts.JWTSecret == "" || opts.JWTIssuer != "https://x/auth/v1" || !opts.Insecure {
+		t.Fatalf("opts = %+v, err = %v", opts, err)
+	}
+}
+
+func TestADatabaseRelayWithoutAuthRefusesANonLoopbackAddress(t *testing.T) {
+	dsn := os.Getenv("EDGESYNC_TEST_DATABASE_URL")
+	if dsn == "" {
+		if os.Getenv("EDGESYNC_REQUIRE_DB") == "1" {
+			t.Fatal("EDGESYNC_TEST_DATABASE_URL is not set but EDGESYNC_REQUIRE_DB=1")
+		}
+		t.Skip("EDGESYNC_TEST_DATABASE_URL not set")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	err := run(ctx, []string{"--addr", "0.0.0.0:0", "--migrate"}, envOf(map[string]string{"EDGESYNC_DATABASE_URL": dsn}), io.Discard, nil)
+	if err == nil || !strings.Contains(err.Error(), "without authentication") {
+		t.Fatalf("err = %v, want a refusal to serve without authentication", err)
+	}
+	if strings.Contains(err.Error(), dsn) {
+		t.Fatal("the refusal leaked the database URL")
+	}
+
+	// --insecure is the explicit opt-out; the relay then starts (and we stop it).
+	ictx, icancel := context.WithCancel(context.Background())
+	up := make(chan net.Addr, 1)
+	done := make(chan error, 1)
+	go func() {
+		done <- run(ictx, []string{"--addr", "0.0.0.0:0", "--insecure"}, envOf(map[string]string{"EDGESYNC_DATABASE_URL": dsn}), io.Discard, func(a net.Addr) { up <- a })
+	}()
+	select {
+	case <-up:
+	case err := <-done:
+		t.Fatalf("--insecure did not start: %v", err)
+	case <-time.After(15 * time.Second):
+		t.Fatal("no start")
+	}
+	icancel()
+	<-done
+}
+
+func TestRunWithAuthRefusesStrangersAdmitsMembersAndNeverLogsSecrets(t *testing.T) {
+	dsn := os.Getenv("EDGESYNC_TEST_DATABASE_URL")
+	if dsn == "" {
+		if os.Getenv("EDGESYNC_REQUIRE_DB") == "1" {
+			t.Fatal("EDGESYNC_TEST_DATABASE_URL is not set but EDGESYNC_REQUIRE_DB=1")
+		}
+		t.Skip("EDGESYNC_TEST_DATABASE_URL not set")
+	}
+	const secret = "relay-test-jwt-secret-0123456789abcdef"
+	logs := &syncBuffer{}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	addrCh := make(chan net.Addr, 1)
+	done := make(chan error, 1)
+	go func() {
+		done <- run(ctx, []string{"--addr", "127.0.0.1:0", "--migrate", "--jwt-issuer", "https://proj.test/auth/v1"},
+			envOf(map[string]string{"EDGESYNC_DATABASE_URL": dsn, "EDGESYNC_JWT_SECRET": secret}), logs, func(a net.Addr) { addrCh <- a })
+	}()
+	var addr net.Addr
+	select {
+	case addr = <-addrCh:
+	case err := <-done:
+		t.Fatalf("run exited early: %v\nlogs:\n%s", err, logs.String())
+	case <-time.After(15 * time.Second):
+		t.Fatal("relay never started listening")
+	}
+	base := "http://" + addr.String()
+
+	pool, err := pgxpool.New(ctx, dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+	var owner, stranger string
+	if err := pool.QueryRow(ctx, `select gen_random_uuid()::text`).Scan(&owner); err != nil {
+		t.Fatal(err)
+	}
+	if err := pool.QueryRow(ctx, `select gen_random_uuid()::text`).Scan(&stranger); err != nil {
+		t.Fatal(err)
+	}
+	mint := func(sub string, mut func(jwt.MapClaims)) string {
+		m := jwt.MapClaims{"sub": sub, "aud": "authenticated", "iss": "https://proj.test/auth/v1", "exp": time.Now().Add(time.Hour).Unix()}
+		if mut != nil {
+			mut(m)
+		}
+		s, err := jwt.NewWithClaims(jwt.SigningMethodHS256, m).SignedString([]byte(secret))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return s
+	}
+	ownerTok := mint(owner, nil)
+
+	// Create a workspace through the real REST API, backed by the real database.
+	req, _ := http.NewRequest(http.MethodPost, base+"/api/workspaces", strings.NewReader(`{"title":"auth e2e"}`))
+	req.Header.Set("Authorization", "Bearer "+ownerTok)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var created struct{ ID, Role string }
+	_ = json.NewDecoder(resp.Body).Decode(&created)
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusCreated || created.ID == "" || created.Role != "owner" {
+		t.Fatalf("create: status %d, %+v", resp.StatusCode, created)
+	}
+
+	statusOf := func(token string) int {
+		r, err := http.Get(base + "/ws/" + created.ID + "?token=" + token)
+		if err != nil {
+			t.Fatal(err)
+		}
+		r.Body.Close()
+		return r.StatusCode
+	}
+	// A plain GET is not a WebSocket upgrade, so a member is let through to the upgrade check (426), while
+	// every refusal is decided before it (the library answers a non-upgrade GET with 426).
+	if got := statusOf(""); got != http.StatusUnauthorized {
+		t.Errorf("no token: %d, want 401", got)
+	}
+	if got := statusOf(mint(owner, func(m jwt.MapClaims) { m["iss"] = "https://evil.example" })); got != http.StatusUnauthorized {
+		t.Errorf("wrong issuer: %d, want 401", got)
+	}
+	if got := statusOf(mint(stranger, nil)); got != http.StatusForbidden {
+		t.Errorf("stranger: %d, want 403", got)
+	}
+	if got := statusOf(ownerTok); got != http.StatusUpgradeRequired {
+		t.Errorf("owner (plain GET reaches the upgrade): %d, want 426", got)
+	}
+
+	dctx, dcancel := context.WithTimeout(ctx, 5*time.Second)
+	defer dcancel()
+	c, _, err := websocket.Dial(dctx, "ws://"+addr.String()+"/ws/"+created.ID+"?token="+ownerTok, nil)
+	if err != nil {
+		t.Fatalf("owner dial: %v", err)
+	}
+	if _, _, err := c.Read(dctx); err != nil {
+		t.Fatalf("no preamble for the owner: %v", err)
+	}
+	_ = c.Close(websocket.StatusNormalClosure, "")
+
+	cancel()
+	if err := <-done; err != nil {
+		t.Fatalf("shutdown: %v", err)
+	}
+	out := logs.String()
+	for name, secretText := range map[string]string{"jwt secret": secret, "owner token": ownerTok, "database url": dsn} {
+		if strings.Contains(out, secretText) {
+			t.Errorf("the %s appears in the logs", name)
+		}
+	}
+	if !strings.Contains(out, "authentication enabled") {
+		t.Errorf("startup does not say authentication is on:\n%s", out)
 	}
 }

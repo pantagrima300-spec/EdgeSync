@@ -53,6 +53,8 @@ export interface Health {
   pending_updates: number
   compaction_requests: number
   compactions: number
+  viewer_writes_dropped: number
+  auth: 'on' | 'off'
 }
 
 export interface RelayProcess {
@@ -71,12 +73,14 @@ export interface RelayOptions {
   databaseUrl?: string
   /** Extra command-line flags, e.g. ['-enable-compaction']. */
   args?: string[]
+  /** Extra environment variables (e.g. EDGESYNC_JWT_SECRET). Never put secrets in `args`. */
+  env?: Record<string, string>
 }
 
 export async function startRelay(exe: string, port?: number, options: RelayOptions = {}): Promise<RelayProcess> {
   const p = port ?? (await freePort())
   const args = ['-addr', `127.0.0.1:${p}`, ...(options.databaseUrl ? ['-migrate'] : []), ...(options.args ?? [])]
-  const env = { ...process.env }
+  const env = { ...process.env, ...(options.env ?? {}) }
   if (options.databaseUrl) env.EDGESYNC_DATABASE_URL = options.databaseUrl
   else delete env.EDGESYNC_DATABASE_URL
   const child: ChildProcess = spawn(exe, args, { stdio: ['ignore', 'pipe', 'pipe'], env })

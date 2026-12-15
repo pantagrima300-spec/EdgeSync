@@ -34,7 +34,7 @@ async function sql<T = Record<string, unknown>>(text: string, params: unknown[] 
 }
 
 async function newWorkspace(): Promise<string> {
-  // The relay cannot create workspaces until M4d/M4e, so the test seeds one. Migrations were applied
+  // These tests run the relay WITHOUT authentication, where there is no REST API, so the test seeds one. Migrations were applied
   // by the relay that started first (the Go tests and `-migrate` both do it), so make sure of it.
   const probe = await startRelay(exe, undefined, { databaseUrl: dsn })
   await probe.kill()

@@ -35,6 +35,10 @@ type peer struct {
 	// is started after the join succeeded (the reply channel orders the two).
 	initial initialState
 
+	// viewer peers may read and show presence but never write: the room drops their updates.
+	// Set once in ServeAs before the peer joins, read-only afterwards.
+	viewer bool
+
 	dead          atomic.Bool // set by kick: the room stops sending to this peer
 	unknownFrames int         // reader goroutine only
 }
@@ -150,7 +154,8 @@ func (p *peer) writePreamble() bool {
 	if len(vector) == 0 {
 		vector = protocol.EmptyStateVector
 	}
-	if !p.write(protocol.NewSync(protocol.SyncStep1, vector).Encode()) {
+	// A viewer is never asked for its state: whatever it holds could only be rejected.
+	if !p.viewer && !p.write(protocol.NewSync(protocol.SyncStep1, vector).Encode()) {
 		return false
 	}
 	for _, a := range p.initial.awareness {

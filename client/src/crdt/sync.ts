@@ -61,13 +61,19 @@ export interface SyncOptions {
   snapshotUrl?: string
   /** Inject fetch (tests). Defaults to the global one. */
   fetchImpl?: typeof fetch
+  /** Access token (Supabase JWT). Sent as the `token` query parameter of the WebSocket URL (browsers cannot
+   *  set headers on a WebSocket) and as a Bearer header on snapshot uploads. Omit for a local relay without
+   *  authentication. Replace it with `setToken` before it expires. */
+  token?: string | null
 }
 
 export interface SyncHandle {
   getState(): SyncState
   /** Compatible with useSyncExternalStore. Returns an unsubscribe function. */
   subscribe(listener: () => void): () => void
-  /** Leave the `blocked` state and try again (e.g. after the relay limit was raised). */
+  /** Use a new access token for the next (re)connect and for snapshot uploads. Does not reconnect by itself. */
+  setToken(token: string | null): void
+  /** Leave the `blocked` state and try again (e.g. after the relay limit was raised or a fresh token was set). */
   retry(): void
   /** Idempotent. Closes the socket, removes our presence and listeners. */
   destroy(): void
@@ -118,6 +124,8 @@ export function snapshotBody(token: Uint8Array, vector: Uint8Array, state: Uint8
 
 /** WebSocket close code the relay uses for an over-sized frame. */
 const CLOSE_MESSAGE_TOO_BIG = 1009
+/** The relay closes a socket with this code when the token that opened it has expired. */
+const CLOSE_TOKEN_EXPIRED = 4401
 
 /** Relay URL from the Vite env (VITE_RELAY_URL), else the local default. Empty string disables. */
 export function relayUrlFromEnv(): string | null {
@@ -138,6 +146,7 @@ export function openSync(handle: WorkspaceDoc, options: SyncOptions = {}): SyncH
     compaction = true,
     snapshotUrl,
     fetchImpl,
+    token = null,
   } = options
 
   const listeners = new Set<() => void>()
@@ -157,6 +166,7 @@ export function openSync(handle: WorkspaceDoc, options: SyncOptions = {}): SyncH
     return {
       getState: () => state,
       subscribe: () => () => {},
+      setToken() {},
       retry() {},
       destroy() {},
     }
@@ -166,6 +176,8 @@ export function openSync(handle: WorkspaceDoc, options: SyncOptions = {}): SyncH
     connect: false,
     disableBc: true,
     maxBackoffTime: maxBackoffMs,
+    // y-websocket appends these to the URL on every connect, so a token set later is picked up.
+    params: token ? { token } : {},
     // A refusal for size is permanent until the document or the limit changes: reconnecting
     // would resend the same oversize state forever. Everything else keeps y-websocket's default
     // (4400-4499 are permanent, the rest retry with backoff).
@@ -192,7 +204,10 @@ export function openSync(handle: WorkspaceDoc, options: SyncOptions = {}): SyncH
       void doSend(snapshotUrl ?? snapshotUrlFor(url, handle.workspaceId), {
         method: 'POST',
         // text/plain keeps this a CORS "simple request": no preflight round trip.
-        headers: { 'Content-Type': 'text/plain' },
+        headers: {
+          'Content-Type': 'text/plain',
+          ...(provider.params.token ? { Authorization: `Bearer ${provider.params.token}` } : {}),
+        },
         body: snapshotBody(token, vector, state) as BodyInit,
       })
         .catch(() => undefined)
@@ -263,6 +278,10 @@ export function openSync(handle: WorkspaceDoc, options: SyncOptions = {}): SyncH
     if (info.code === CLOSE_MESSAGE_TOO_BIG) {
       blockedDetail = tooLargeDetail(stateBytes())
       onProviderChange()
+    } else if (info.code === CLOSE_TOKEN_EXPIRED) {
+      // Reconnecting with the same token would be refused again: wait for setToken + retry.
+      blockedDetail = 'Your sign-in expired. Sign in again to keep syncing. Your data is safe on this device.'
+      onProviderChange()
     }
   })
   provider.on('sync', onProviderChange)
@@ -317,6 +336,10 @@ export function openSync(handle: WorkspaceDoc, options: SyncOptions = {}): SyncH
     subscribe(listener) {
       listeners.add(listener)
       return () => listeners.delete(listener)
+    },
+    setToken(next) {
+      if (next) provider.params.token = next
+      else delete provider.params.token
     },
     retry() {
       if (destroyed || !started || blockedDetail === null) return

@@ -38,8 +38,11 @@ const (
 	CloseGoingAway       = 1001
 	CloseUnsupportedData = 1003
 	ClosePolicyViolation = 1008
-	CloseMessageTooBig   = 1009
-	CloseTryAgainLater   = 1013
+	// CloseTokenExpired is in the 4400-4499 range y-websocket treats as "do not reconnect blindly":
+	// the client must obtain a fresh token first.
+	CloseTokenExpired  = 4401
+	CloseMessageTooBig = 1009
+	CloseTryAgainLater = 1013
 )
 
 var (

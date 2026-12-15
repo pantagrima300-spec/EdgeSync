@@ -72,8 +72,9 @@ measured and recorded in `docs/benchmarks.md` with the test environment.
 | M3 relay (protocol, hub, binary), client sync, e2e | done; in-memory only, no auth |
 | M4a Postgres storage layer (migrations, append, load, compact) | done |
 | M4b hub persistence (load, write-behind, restart survival) | done |
-| M4c client-assisted compaction (barrier, snapshot upload, snapshot-vector Step1, retention purge) | done; opt-in, unauthenticated until M4d |
-| M4d auth, M4e client sign-in, M4f containers | pending |
+| M4c client-assisted compaction (barrier, snapshot upload, snapshot-vector Step1, retention purge) | done; opt-in |
+| M4d JWT auth, membership, roles, REST workspaces, authenticated snapshot | done; tested with locally signed tokens, NOT yet against a real Supabase project |
+| M4e client sign-in, M4f containers | pending |
 | M5 load test, benchmarks, README | pending |
 
 Database tests run against a throwaway Postgres (see `scripts/dev-db.ps1`); containers are

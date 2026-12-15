@@ -21,6 +21,7 @@ import (
 	"syscall"
 	"time"
 
+	"edgesync/server/internal/auth"
 	"edgesync/server/internal/server"
 )
 
@@ -56,6 +57,14 @@ func run(ctx context.Context, args []string, getenv func(string) string, logOut 
 		// Closed only after srv.Run returns: shutdown flushes pending updates through it first.
 		defer store.Close()
 		cfg.Hub.Store = hubStore{s: store}
+		if opts.JWTSecret != "" || opts.JWKSURL != "" {
+			verifier, err := auth.New(auth.Config{Secret: []byte(opts.JWTSecret), JWKSURL: opts.JWKSURL, Issuer: opts.JWTIssuer})
+			if err != nil {
+				return err // auth errors never contain the secret
+			}
+			cfg.Auth = verifier
+			cfg.Directory = directory{s: store}
+		}
 		if opts.PurgeInterval > 0 {
 			purgeCtx, stopPurge := context.WithCancel(ctx)
 			purged := make(chan struct{})
@@ -67,8 +76,11 @@ func run(ctx context.Context, args []string, getenv func(string) string, logOut 
 			defer func() { stopPurge(); <-purged }()
 		}
 		logger.Info("persistence enabled (Postgres)", "migrated", opts.Migrate, "compaction", cfg.Hub.CompactEnabled)
-		if cfg.Hub.CompactEnabled {
-			logger.Warn("compaction is on and the relay has no authentication yet: any client that is asked for a snapshot can replace the workspace snapshot; retired rows are kept for " + opts.RetainRetired.String())
+		if cfg.Auth != nil {
+			logger.Info("authentication enabled", "hs256", opts.JWTSecret != "", "jwks", opts.JWKSURL != "", "issuer_checked", opts.JWTIssuer != "")
+		}
+		if cfg.Hub.CompactEnabled && cfg.Auth == nil {
+			logger.Warn("compaction is on and the relay has no authentication: any client that is asked for a snapshot can replace the workspace snapshot; retired rows are kept for " + opts.RetainRetired.String())
 		}
 	} else {
 		logger.Warn("no database configured: rooms live in memory only and are lost when they empty or the relay restarts")
@@ -83,8 +95,14 @@ func run(ctx context.Context, args []string, getenv func(string) string, logOut 
 		return fmt.Errorf("listen on %s: %w", cfg.Addr, err)
 	}
 	if !isLoopback(ln.Addr()) {
-		logger.Warn("listening on a non-loopback address; the relay has NO authentication yet (JWT arrives in M4)",
-			"addr", ln.Addr().String())
+		if cfg.Hub.Store != nil && cfg.Auth == nil && !opts.Insecure {
+			_ = ln.Close()
+			return fmt.Errorf("refusing to serve a database-backed relay without authentication on %s: "+
+				"set EDGESYNC_JWT_SECRET or --jwks-url, bind a loopback address, or pass --insecure to accept the risk", ln.Addr())
+		}
+		if cfg.Auth == nil {
+			logger.Warn("listening on a non-loopback address WITHOUT authentication", "addr", ln.Addr().String())
+		}
 	}
 	logger.Info("relay listening",
 		"addr", ln.Addr().String(),
@@ -110,10 +128,12 @@ func parseConfig(args []string, getenv func(string) string, out io.Writer) (opti
 	var databaseURL string
 	var migrate bool
 	var retain, purgeEvery time.Duration
+	var jwksURL, jwtIssuer string
+	var insecure bool
 
 	fs := flag.NewFlagSet("relay", flag.ContinueOnError)
 	fs.SetOutput(out)
-	fs.StringVar(&cfg.Addr, "addr", cfg.Addr, "listen address (loopback by default: the relay has no auth yet)")
+	fs.StringVar(&cfg.Addr, "addr", cfg.Addr, "listen address (loopback by default; a database-backed relay on another address needs authentication)")
 	fs.Func("allowed-origins", "comma-separated browser origin hosts allowed to connect, e.g. localhost:5173", func(v string) error {
 		cfg.AllowedOrigins = splitList(v)
 		return nil
@@ -137,6 +157,9 @@ func parseConfig(args []string, getenv func(string) string, out io.Writer) (opti
 	fs.IntVar(&cfg.Hub.CompactMinBytes, "compact-min-bytes", cfg.Hub.CompactMinBytes, "... or this many bytes")
 	fs.DurationVar(&cfg.Hub.CompactMinInterval, "compact-min-interval", cfg.Hub.CompactMinInterval, "at most one snapshot request per room per interval")
 	fs.IntVar(&cfg.Hub.MaxSnapshotBytes, "max-snapshot-bytes", cfg.Hub.MaxSnapshotBytes, "largest accepted snapshot upload in bytes")
+	fs.StringVar(&jwksURL, "jwks-url", "", "URL of the identity provider's public keys (RS256/ES256 tokens); turns authentication on. The HS256 secret is read from EDGESYNC_JWT_SECRET only: a flag would be visible in the process list")
+	fs.StringVar(&jwtIssuer, "jwt-issuer", "", "required token issuer (the `iss` claim), e.g. https://<project>.supabase.co/auth/v1")
+	fs.BoolVar(&insecure, "insecure", false, "allow a database-backed relay WITHOUT authentication on a non-loopback address (local experiments only)")
 	fs.DurationVar(&retain, "retain-retired", 24*time.Hour, "how long compacted log rows are kept before they are purged")
 	fs.DurationVar(&purgeEvery, "purge-interval", time.Hour, "how often retired rows are purged (0 disables)")
 
@@ -164,6 +187,13 @@ func parseConfig(args []string, getenv func(string) string, out io.Writer) (opti
 	if migrate && databaseURL == "" {
 		return options{}, errors.New("--migrate needs a database URL")
 	}
+	jwtSecret := getenv("EDGESYNC_JWT_SECRET")
+	if (jwtSecret != "" || jwksURL != "") && databaseURL == "" {
+		return options{}, errors.New("authentication needs a database: workspace membership lives there")
+	}
+	if jwtIssuer != "" && jwtSecret == "" && jwksURL == "" {
+		return options{}, errors.New("--jwt-issuer needs a JWT secret (EDGESYNC_JWT_SECRET) or --jwks-url")
+	}
 	if cfg.Hub.CompactEnabled && databaseURL == "" {
 		return options{}, errors.New("--enable-compaction needs a database URL")
 	}
@@ -173,7 +203,8 @@ func parseConfig(args []string, getenv func(string) string, out io.Writer) (opti
 	if err := cfg.Validate(); err != nil {
 		return options{}, err
 	}
-	return options{Server: cfg, Level: level, DatabaseURL: databaseURL, Migrate: migrate, RetainRetired: retain, PurgeInterval: purgeEvery}, nil
+	return options{Server: cfg, Level: level, DatabaseURL: databaseURL, Migrate: migrate, RetainRetired: retain, PurgeInterval: purgeEvery,
+		JWTSecret: jwtSecret, JWKSURL: jwksURL, JWTIssuer: jwtIssuer, Insecure: insecure}, nil
 }
 
 // options is everything parseConfig produces.
@@ -185,6 +216,11 @@ type options struct {
 
 	RetainRetired time.Duration
 	PurgeInterval time.Duration
+
+	JWTSecret string // a secret: never log it
+	JWKSURL   string
+	JWTIssuer string
+	Insecure  bool
 }
 
 func splitList(v string) []string {

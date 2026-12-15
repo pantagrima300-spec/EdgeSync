@@ -18,27 +18,38 @@ const snapshotTokenLen = 16
 
 // handleSnapshot accepts a client's compaction upload.
 //
-//	POST /api/workspaces/{id}/snapshot      Content-Type: text/plain (so browsers send it without a preflight)
+//	POST /api/workspaces/{id}/snapshot      Content-Type: text/plain (a CORS "simple" body; with authentication on,
+//	the Authorization header makes browsers send a preflight, which the server answers)
 //	body = token (16 bytes) | varuint(len(vector)) | vector | state
 //
 // The token, not the URL, authorizes the upload: only the peer that received the relay's barrier
-// frame has it. Answers: 200 stored, 400 malformed, 403 origin, 409 no matching request (unknown,
+// frame has it. Answers: 200 stored, 400 malformed, 401/403 authentication, role or origin, 409 no matching request (unknown,
 // expired or already used token), 413 too large, 422 snapshot refused, 503 store trouble.
 func (s *Server) handleSnapshot(w http.ResponseWriter, r *http.Request) {
-	if !s.originAllowed(r) {
-		http.Error(w, "origin not allowed", http.StatusForbidden)
+	if !s.cors(w, r) {
 		return
 	}
-	if o := r.Header.Get("Origin"); o != "" {
-		w.Header().Set("Access-Control-Allow-Origin", o)
-		w.Header().Add("Vary", "Origin")
-	}
-	w.Header().Set("Cache-Control", "no-store")
 
 	id := r.PathValue("workspaceId")
 	if !uuidPattern.MatchString(id) {
 		http.Error(w, "workspace id must be a UUID", http.StatusBadRequest)
 		return
+	}
+	// With authentication on, the one-time barrier token is NOT enough: the caller must also be a
+	// signed-in editor or owner of this workspace. Checked before the body is read.
+	if s.cfg.Auth != nil {
+		claims, ok := s.authenticate(w, bearerToken(r))
+		if !ok {
+			return
+		}
+		role, ok := s.roleOf(w, r, id, claims.Subject)
+		if !ok {
+			return
+		}
+		if !canWrite(role) {
+			http.Error(w, "editor or owner role required", http.StatusForbidden)
+			return
+		}
 	}
 	limit := int64(s.cfg.Hub.MaxSnapshotBytes) + 1<<10
 	// A slow uploader must not hold a connection forever (the server has no global read timeout).
