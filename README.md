@@ -80,5 +80,5 @@ compose.yaml, .env.example
 ## Known limits
 
 No rate limiting; one relay process per database; role changes apply at the next connection or token expiry; no
-member-invitation UI (add rows to `workspace_members`); load numbers come from one laptop with synthetic messages. The full list is in `docs/protocol.md`
+email for invites (the owner tells people to sign in with that address); load numbers come from one laptop with synthetic messages. The full list is in `docs/protocol.md`
 and `docs/auth.md`.

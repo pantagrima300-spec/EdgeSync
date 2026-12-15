@@ -3,6 +3,7 @@ import { apiBaseFromRelay, createWorkspaceApi, type WorkspaceInfo } from './api/
 import { authFromEnv } from './auth/config.ts'
 import type { AuthProvider, Session } from './auth/provider.ts'
 import { useSession } from './auth/useSession.ts'
+import { SharePanel } from './components/SharePanel.tsx'
 import { SignIn } from './components/SignIn.tsx'
 import { WorkspacePicker } from './components/WorkspacePicker.tsx'
 import { WorkspaceView } from './components/WorkspaceView.tsx'
@@ -75,6 +76,7 @@ function SignedIn({ auth, session, relayUrl, syncOptions, fetchImpl }: {
 }) {
   const [open, setOpen] = useState<WorkspaceInfo | null>(null)
   const [expired, setExpired] = useState(false)
+  const [sharing, setSharing] = useState(false)
   // The REST client reads the token through a ref, so a refreshed token is used without rebuilding it.
   const tokenRef = useRef(session.accessToken)
   useLayoutEffect(() => {
@@ -134,11 +136,22 @@ function SignedIn({ auth, session, relayUrl, syncOptions, fetchImpl }: {
       readOnly={open.role === 'viewer'}
       leading={
         <>
-          <button type="button" className="btn-small" onClick={() => setOpen(null)}>← Workspaces</button>
+          <button type="button" className="btn-small" onClick={() => { setOpen(null); setSharing(false) }}>← Workspaces</button>
           <span className="ws-title">{open.title}</span>
+          <button type="button" className="btn-small" aria-expanded={sharing} onClick={() => setSharing((v) => !v)}>People</button>
         </>
       }
       trailing={account}
+      panel={sharing && (
+        <SharePanel
+          api={api}
+          workspaceId={open.id}
+          userId={session.userId}
+          role={open.role}
+          onClose={() => setSharing(false)}
+          onSessionExpired={onSessionExpired}
+        />
+      )}
     />
   )
 }

@@ -16,9 +16,11 @@ interface Props {
   leading?: ReactNode
   /** Right side of the header, e.g. the account and sign-out. */
   trailing?: ReactNode
+  /** Rendered under the header, e.g. the sharing panel. */
+  panel?: ReactNode
 }
 
-export function WorkspaceView({ workspaceId, sync, token = null, readOnly = false, leading, trailing }: Props) {
+export function WorkspaceView({ workspaceId, sync, token = null, readOnly = false, leading, trailing, panel }: Props) {
   const handle = useWorkspace(workspaceId, { sync, token, readOnly })
   const hydrated = useIsHydrated(handle)
 
@@ -32,6 +34,7 @@ export function WorkspaceView({ workspaceId, sync, token = null, readOnly = fals
         <StatusBar handle={handle} workspaceId={workspaceId} readOnly={readOnly} />
         {trailing && <div className="topbar-right">{trailing}</div>}
       </header>
+      {panel}
       {handle && hydrated ? (
         <main className="workspace">
           <KanbanBoard tasks={handle.tasks} disabled={readOnly} />

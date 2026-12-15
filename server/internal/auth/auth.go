@@ -54,6 +54,29 @@ type Config struct {
 type Claims struct {
 	Subject string    // the user id (auth.users.id)
 	Expires time.Time // when the token stops being valid
+
+	// Email is the token's email claim, lower-cased and trimmed, and only when the issuer says it is
+	// VERIFIED (top-level email_verified or user_metadata.email_verified is true). Otherwise it is
+	// empty: an unverified address must never grant access.
+	Email string
+}
+
+// tokenClaims adds the optional email claims to the registered ones. Types are loose on purpose: a
+// provider sending email_verified as a string must not make the whole token unreadable.
+type tokenClaims struct {
+	jwt.RegisteredClaims
+	Email         string         `json:"email"`
+	EmailVerified any            `json:"email_verified"`
+	UserMetadata  map[string]any `json:"user_metadata"`
+}
+
+func isTrue(v any) bool { b, ok := v.(bool); return ok && b }
+
+func (c *tokenClaims) verifiedEmail() string {
+	if c.Email == "" || !(isTrue(c.EmailVerified) || isTrue(c.UserMetadata["email_verified"])) {
+		return ""
+	}
+	return strings.ToLower(strings.TrimSpace(c.Email))
 }
 
 // Verifier checks tokens. It is safe for concurrent use.
@@ -111,7 +134,7 @@ func (v *Verifier) Verify(ctx context.Context, token string) (Claims, error) {
 		return Claims{}, ErrInvalidToken
 	}
 	var keyErr error
-	parsed, err := v.parser.ParseWithClaims(token, &jwt.RegisteredClaims{}, func(t *jwt.Token) (any, error) {
+	parsed, err := v.parser.ParseWithClaims(token, &tokenClaims{}, func(t *jwt.Token) (any, error) {
 		switch t.Method.Alg() {
 		case "HS256":
 			if len(v.cfg.Secret) == 0 {
@@ -139,9 +162,9 @@ func (v *Verifier) Verify(ctx context.Context, token string) (Claims, error) {
 		}
 		return Claims{}, ErrInvalidToken
 	}
-	rc, ok := parsed.Claims.(*jwt.RegisteredClaims)
+	rc, ok := parsed.Claims.(*tokenClaims)
 	if !ok || !parsed.Valid || rc.Subject == "" || rc.ExpiresAt == nil {
 		return Claims{}, ErrInvalidToken
 	}
-	return Claims{Subject: rc.Subject, Expires: rc.ExpiresAt.Time}, nil
+	return Claims{Subject: rc.Subject, Expires: rc.ExpiresAt.Time, Email: rc.verifiedEmail()}, nil
 }

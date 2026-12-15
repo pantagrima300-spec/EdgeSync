@@ -64,6 +64,7 @@ func run(ctx context.Context, args []string, getenv func(string) string, logOut 
 			}
 			cfg.Auth = verifier
 			cfg.Directory = directory{s: store}
+			cfg.Sharing = sharing{s: store}
 		}
 		if opts.PurgeInterval > 0 {
 			purgeCtx, stopPurge := context.WithCancel(ctx)

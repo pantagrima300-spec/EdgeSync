@@ -101,12 +101,28 @@ Once the values from the steps above are in the repo-root `.env` (copy `.env.exa
 - The relay image checks `/healthz` itself, but Podman builds OCI images, which ignore `HEALTHCHECK`; use `podman build --format docker` if you want it, or rely on `stack.ps1 smoke`.
 - Passwords: `POSTGRES_PASSWORD` goes into a URL, so use letters and digits only.
 
+## Sharing (M6)
+
+The **People** button in an open workspace shows who has access. An owner can invite by email (editor or viewer),
+change a role, remove a member and withdraw an invite. Everyone else sees the list only.
+
+1. The owner enters an address and a role. The relay stores a pending invite (lower-cased).
+2. When someone signs in with a token whose email is verified and equals that address, the relay turns the invite
+   into a membership the next time they list their workspaces (or open the workspace directly).
+3. Removing a member or changing a role changes the database at once; a connection that is already open keeps its
+   old rights until it reconnects or its token expires (no live revocation).
+
+Endpoints and rules: docs/protocol.md "Sharing". What was checked: unit and integration tests, 15 mutation checks,
+and an end-to-end run on the real relay and Postgres (invite, claim, editor write, demotion, removal) with
+locally signed tokens. Not checked: a real provider's email claim, two real browsers.
+
 ## Known limits
 
 - Sign-out does **not** delete the workspace copies stored on this device (that data is yours and is how offline
   works). On a shared computer, clear site data too.
 - Role changes and removed members take effect when the socket next connects or the token expires, not instantly.
-- There is no member-invitation UI or API yet; add rows to `workspace_members` in SQL.
+- Invitations send no email: the owner tells the person to sign in with that address. Ownership cannot be transferred, and a person cannot leave a workspace themselves (the owner removes them).
+- Invite claiming relies on the identity provider putting a **verified** `email` claim in the access token. That is **not verified against a real provider** (tests sign tokens locally). If a provider omits it, invites are never claimed (safe, but the feature then does nothing).
 - Email + password only; no OAuth providers, password reset, or sign-up screen.
 - Whether the SDK returns a stored session while offline (with an expired token) is vendor behaviour that has not
   been checked; if it does not, an offline cold start shows the sign-in screen, and "continue without signing in"

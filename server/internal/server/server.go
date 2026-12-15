@@ -70,6 +70,17 @@ func (s *Server) Handler() http.Handler {
 		mux.HandleFunc("GET /api/workspaces", s.handleListWorkspaces)
 		mux.HandleFunc("POST /api/workspaces", s.handleCreateWorkspace)
 		mux.HandleFunc("OPTIONS /api/workspaces", s.handlePreflight)
+		if s.cfg.Sharing != nil {
+			mux.HandleFunc("GET /api/workspaces/{workspaceId}/members", s.handleListMembers)
+			mux.HandleFunc("POST /api/workspaces/{workspaceId}/invites", s.handleCreateInvite)
+			mux.HandleFunc("DELETE /api/workspaces/{workspaceId}/invites/{email}", s.handleDeleteInvite)
+			mux.HandleFunc("PATCH /api/workspaces/{workspaceId}/members/{userId}", s.handleSetRole)
+			mux.HandleFunc("DELETE /api/workspaces/{workspaceId}/members/{userId}", s.handleRemoveMember)
+			mux.HandleFunc("OPTIONS /api/workspaces/{workspaceId}/members", s.handlePreflight)
+			mux.HandleFunc("OPTIONS /api/workspaces/{workspaceId}/members/{userId}", s.handlePreflight)
+			mux.HandleFunc("OPTIONS /api/workspaces/{workspaceId}/invites", s.handlePreflight)
+			mux.HandleFunc("OPTIONS /api/workspaces/{workspaceId}/invites/{email}", s.handlePreflight)
+		}
 	}
 	return mux
 }

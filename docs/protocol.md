@@ -151,8 +151,15 @@ failed connection), so the client checks access through the REST API before conn
 **Snapshot upload** additionally requires `Authorization: Bearer` from an owner/editor (401/403), on top of the
 one-time barrier token.
 
+**Sharing** (M6; routes exist only when the relay has a database; all need `Authorization: Bearer`):
+- `GET /api/workspaces/{id}/members` -> `{members:[{user_id,email?,role}], invites:[{email,role,created_at}]}`. Any member may call it; **only the owner receives `invites`** (they are other people's addresses).
+- `POST /api/workspaces/{id}/invites {email, role: editor|viewer}` -> 201 (owner only). Re-inviting the same address updates the role; inviting an existing member is 409; at most 100 pending invites (409).
+- `DELETE /api/workspaces/{id}/invites/{email}` -> 204; `PATCH .../members/{userId} {role}` -> 204; `DELETE .../members/{userId}` -> 204 (all owner only). The owner row can be neither changed nor removed (409), so a workspace always keeps its owner.
+- A non-member gets **404** (not 403) on these routes so the API does not confirm that a workspace exists; a member who is not the owner gets 403.
+- **Claiming:** an invite is converted into a membership when someone signs in with the same email and the token says the email is **verified** (top-level `email_verified: true` or `user_metadata.email_verified: true`; any other value, including the string "true", is not trusted). The relay checks at `GET /api/workspaces` and, for a non-member, at a WebSocket upgrade. Unverified or absent email claims nothing.
+
 **Not covered (documented limits):** membership changes and revoked users take effect at the next connect
-(bounded by token lifetime); no member-invitation API yet (add rows to `workspace_members`); no rate limiting;
+(bounded by token lifetime); no rate limiting; no email is sent for an invite; ownership cannot be transferred or shared;
 **not verified against a real Supabase project** (tokens in the tests are signed locally).
 
 ## Limits (defaults; configurable by flag or `EDGESYNC_*` env)

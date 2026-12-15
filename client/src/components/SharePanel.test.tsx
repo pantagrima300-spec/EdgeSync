@@ -1,0 +1,116 @@
+// @vitest-environment jsdom
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { ApiError, SessionExpiredError, type People, type Role, type WorkspaceApi } from '../api/workspaces.ts'
+import { SharePanel } from './SharePanel.tsx'
+
+afterEach(cleanup)
+
+const PEOPLE: People = {
+  members: [
+    { userId: 'u-owner', email: 'owner@example.test', role: 'owner' },
+    { userId: 'u-ed-0001', email: 'ed@example.test', role: 'editor' },
+    { userId: 'u-no-email', email: null, role: 'viewer' },
+  ],
+  invites: [{ email: 'pending@example.test', role: 'viewer' }],
+}
+
+function fakeApi(over: Partial<WorkspaceApi> = {}) {
+  const api = {
+    list: vi.fn(),
+    create: vi.fn(),
+    people: vi.fn().mockResolvedValue(PEOPLE),
+    invite: vi.fn().mockResolvedValue(undefined),
+    withdrawInvite: vi.fn().mockResolvedValue(undefined),
+    setRole: vi.fn().mockResolvedValue(undefined),
+    removeMember: vi.fn().mockResolvedValue(undefined),
+    ...over,
+  } satisfies WorkspaceApi
+  return api
+}
+
+function setup(role: Role, over: Partial<WorkspaceApi> = {}, userId = 'u-owner') {
+  const api = fakeApi(over)
+  const onSessionExpired = vi.fn()
+  const onClose = vi.fn()
+  render(<SharePanel api={api} workspaceId="w1" userId={userId} role={role} onClose={onClose} onSessionExpired={onSessionExpired} />)
+  return { api, onSessionExpired, onClose }
+}
+
+describe('SharePanel', () => {
+  it('lets the owner see invites, change roles and remove, but never offers to touch the owner row', async () => {
+    setup('owner')
+    const members = within(await screen.findByRole('list', { name: 'Members' }))
+    expect(members.getByText('owner@example.test')).toBeTruthy()
+    expect(members.getByText('(you)')).toBeTruthy()
+    expect(members.getByText('u-no-ema…')).toBeTruthy() // no email known: a short id, not a blank
+    expect(members.getAllByRole('button', { name: 'Remove' })).toHaveLength(2) // not for the owner row
+    expect(screen.getByText('pending@example.test')).toBeTruthy()
+  })
+
+  it('shows an editor the member list only: no invites, no controls, no form', async () => {
+    setup('editor', {}, 'u-ed-0001')
+    await screen.findByRole('list', { name: 'Members' })
+    expect(screen.queryByRole('button', { name: 'Remove' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Invite' })).toBeNull()
+    expect(screen.queryByText('Pending invites')).toBeNull()
+    expect(screen.queryByRole('combobox')).toBeNull()
+  })
+
+  it('sends an invite with the chosen role, clears the field and reloads', async () => {
+    const { api } = setup('owner')
+    await screen.findByRole('button', { name: 'Invite' })
+    fireEvent.change(screen.getByLabelText('Email'), { target: { value: ' new@example.test ' } })
+    fireEvent.change(screen.getByLabelText('Role'), { target: { value: 'viewer' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Invite' }))
+    await waitFor(() => expect(api.invite).toHaveBeenCalledWith('w1', 'new@example.test', 'viewer'))
+    await waitFor(() => expect(api.people).toHaveBeenCalledTimes(2))
+    expect((screen.getByLabelText('Email') as HTMLInputElement).value).toBe('')
+  })
+
+  it('does not send an empty invite', async () => {
+    const { api } = setup('owner')
+    const btn = await screen.findByRole('button', { name: 'Invite' })
+    expect((btn as HTMLButtonElement).disabled).toBe(true)
+    fireEvent.submit(btn.closest('form')!)
+    expect(api.invite).not.toHaveBeenCalled()
+  })
+
+  it('changes a role, removes a member and withdraws an invite through the API', async () => {
+    const { api } = setup('owner')
+    const select = await screen.findByLabelText('Role of ed@example.test')
+    fireEvent.change(select, { target: { value: 'viewer' } })
+    await waitFor(() => expect(api.setRole).toHaveBeenCalledWith('w1', 'u-ed-0001', 'viewer'))
+    fireEvent.click(within(screen.getByRole('list', { name: 'Members' })).getAllByRole('button', { name: 'Remove' })[0])
+    await waitFor(() => expect(api.removeMember).toHaveBeenCalledWith('w1', 'u-ed-0001'))
+    fireEvent.click(screen.getByRole('button', { name: 'Withdraw' }))
+    await waitFor(() => expect(api.withdrawInvite).toHaveBeenCalledWith('w1', 'pending@example.test'))
+  })
+
+  it('shows the relay\'s refusal and stays usable', async () => {
+    const { api } = setup('owner', { invite: vi.fn().mockRejectedValue(new ApiError(409, 'that person already has access')) })
+    await screen.findByRole('button', { name: 'Invite' })
+    fireEvent.change(screen.getByLabelText('Email'), { target: { value: 'dup@example.test' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Invite' }))
+    expect((await screen.findByRole('alert')).textContent).toBe('that person already has access')
+    expect(api.invite).toHaveBeenCalledTimes(1)
+    expect((screen.getByLabelText('Email') as HTMLInputElement).value).toBe('dup@example.test') // not lost
+  })
+
+  it('says a connection is needed when the relay cannot be reached', async () => {
+    setup('owner', { people: vi.fn().mockRejectedValue(new TypeError('Failed to fetch')) })
+    expect((await screen.findByRole('alert')).textContent).toMatch(/connection/)
+  })
+
+  it('hands an expired session to the app instead of showing an error', async () => {
+    const { onSessionExpired } = setup('owner', { people: vi.fn().mockRejectedValue(new SessionExpiredError()) })
+    await waitFor(() => expect(onSessionExpired).toHaveBeenCalled())
+    expect(screen.queryByRole('alert')).toBeNull()
+  })
+
+  it('closes', async () => {
+    const { onClose } = setup('owner')
+    fireEvent.click(await screen.findByRole('button', { name: 'Close' }))
+    expect(onClose).toHaveBeenCalled()
+  })
+})

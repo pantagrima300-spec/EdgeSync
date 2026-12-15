@@ -96,6 +96,64 @@ func (d directory) ListWorkspaces(ctx context.Context, user string) ([]server.Wo
 	return out, nil
 }
 
+// sharing adapts storage.Store to server.Sharing (members and invites).
+type sharing struct{ s *storage.Store }
+
+func mapSharingErr(err error) error {
+	switch {
+	case errors.Is(err, storage.ErrInvalidEmail), errors.Is(err, storage.ErrInvalidRole):
+		return server.ErrInvalidInvite
+	case errors.Is(err, storage.ErrInviteLimit):
+		return server.ErrInviteLimit
+	case errors.Is(err, storage.ErrAlreadyMember):
+		return server.ErrAlreadyMember
+	case errors.Is(err, storage.ErrNoMember), errors.Is(err, storage.ErrNoInvite), errors.Is(err, storage.ErrNoWorkspace):
+		return server.ErrNotFound
+	case errors.Is(err, storage.ErrOwnerFixed):
+		return server.ErrOwnerFixed
+	}
+	return err
+}
+
+func (d sharing) ListMembers(ctx context.Context, ws string) ([]server.MemberInfo, error) {
+	list, err := d.s.ListMembers(ctx, ws)
+	out := make([]server.MemberInfo, 0, len(list))
+	for _, m := range list {
+		out = append(out, server.MemberInfo{UserID: m.UserID, Email: m.Email, Role: m.Role})
+	}
+	return out, mapSharingErr(err)
+}
+
+func (d sharing) ListInvites(ctx context.Context, ws string) ([]server.InviteInfo, error) {
+	list, err := d.s.ListInvites(ctx, ws)
+	out := make([]server.InviteInfo, 0, len(list))
+	for _, i := range list {
+		out = append(out, server.InviteInfo{Email: i.Email, Role: i.Role, CreatedAt: i.CreatedAt})
+	}
+	return out, mapSharingErr(err)
+}
+
+func (d sharing) CreateInvite(ctx context.Context, ws, email, role, by string) (server.InviteInfo, error) {
+	i, err := d.s.CreateInvite(ctx, ws, email, role, by)
+	return server.InviteInfo{Email: i.Email, Role: i.Role, CreatedAt: i.CreatedAt}, mapSharingErr(err)
+}
+
+func (d sharing) DeleteInvite(ctx context.Context, ws, email string) error {
+	return mapSharingErr(d.s.DeleteInvite(ctx, ws, email))
+}
+
+func (d sharing) SetMemberRole(ctx context.Context, ws, user, role string) error {
+	return mapSharingErr(d.s.SetMemberRole(ctx, ws, user, role))
+}
+
+func (d sharing) RemoveMember(ctx context.Context, ws, user string) error {
+	return mapSharingErr(d.s.RemoveMember(ctx, ws, user))
+}
+
+func (d sharing) ClaimInvites(ctx context.Context, user, email string) error {
+	return d.s.ClaimInvites(ctx, user, email)
+}
+
 // openStore connects to Postgres and optionally applies the embedded migrations. Errors are
 // scrubbed of the password, because a DSN is a secret and error text ends up in logs.
 func openStore(ctx context.Context, dsn string, migrate bool) (*storage.Store, error) {

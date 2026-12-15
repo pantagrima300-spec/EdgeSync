@@ -284,3 +284,47 @@ describe('when the relay is not happy', () => {
     expect(screen.queryByText('Team board')).toBeNull()
   })
 })
+
+describe('sharing from the app', () => {
+  const O = { id: '33333333-3333-4333-8333-cccccccccccc', title: 'Mine', role: 'owner' }
+
+  it('lets an owner open People, invite someone with the session token, and close the panel', async () => {
+    const { provider } = fakeAuth(session('tok-1', 'u-owner'))
+    const f = stubFetch((req) => {
+      if (req.path === '/api/workspaces') return jsonRes(200, { workspaces: [O] })
+      if (req.path === `/api/workspaces/${O.id}/members`) {
+        return jsonRes(200, { members: [{ user_id: 'u-owner', email: 'person@example.test', role: 'owner' }], invites: [] })
+      }
+      if (req.path === `/api/workspaces/${O.id}/invites` && req.method === 'POST') return jsonRes(201, { email: 'x', role: 'viewer' })
+      return jsonRes(404, 'nope')
+    })
+    mount(provider, f.impl)
+    fireEvent.click(await screen.findByText('Mine'))
+    fireEvent.click(await screen.findByRole('button', { name: 'People' }))
+
+    await screen.findByRole('list', { name: 'Members' })
+    fireEvent.change(screen.getByLabelText('Email'), { target: { value: 'friend@example.test' } })
+    fireEvent.change(screen.getByLabelText('Role'), { target: { value: 'viewer' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Invite' }))
+    await waitFor(() => expect(f.calls.some((c) => c.method === 'POST' && c.path === `/api/workspaces/${O.id}/invites`)).toBe(true))
+    expect(f.calls.find((c) => c.method === 'POST')!.auth).toBe('Bearer tok-1')
+
+    fireEvent.click(screen.getByRole('button', { name: 'Close' }))
+    expect(screen.queryByRole('dialog')).toBeNull()
+  })
+
+  it('shows an editor the member list without any way to change it', async () => {
+    const { provider } = fakeAuth(session('tok-1', 'u-ed'))
+    const f = stubFetch((req) =>
+      req.path === '/api/workspaces'
+        ? jsonRes(200, { workspaces: [A] })
+        : jsonRes(200, { members: [{ user_id: 'u-ed', role: 'editor' }, { user_id: 'u-o', email: 'o@example.test', role: 'owner' }], invites: [] }),
+    )
+    mount(provider, f.impl)
+    fireEvent.click(await screen.findByText('Team board'))
+    fireEvent.click(await screen.findByRole('button', { name: 'People' }))
+    await screen.findByRole('list', { name: 'Members' })
+    expect(screen.queryByRole('button', { name: 'Invite' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Remove' })).toBeNull()
+  })
+})

@@ -95,7 +95,7 @@ func (s *Server) cors(w http.ResponseWriter, r *http.Request) bool {
 	}
 	w.Header().Set("Cache-Control", "no-store")
 	if r.Method == http.MethodOptions {
-		w.Header().Set("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+		w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PATCH, DELETE, OPTIONS")
 		w.Header().Set("Access-Control-Allow-Headers", "Authorization, Content-Type")
 		w.Header().Set("Access-Control-Max-Age", "600")
 		w.WriteHeader(http.StatusNoContent)
@@ -121,6 +121,7 @@ func (s *Server) handleListWorkspaces(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	s.claimFor(r.Context(), claims) // an invite for this verified email becomes access now
 	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 	defer cancel()
 	list, err := s.cfg.Directory.ListWorkspaces(ctx, claims.Subject)
@@ -181,6 +182,13 @@ func (s *Server) admit(w http.ResponseWriter, r *http.Request, workspaceID strin
 	role, ok := s.roleOf(w, r, workspaceID, claims.Subject)
 	if !ok {
 		return hub.Access{}, false
+	}
+	if role == "" && s.cfg.Sharing != nil && claims.Email != "" {
+		// Opening a shared link before the picker was loaded: claim, then look again.
+		s.claimFor(r.Context(), claims)
+		if role, ok = s.roleOf(w, r, workspaceID, claims.Subject); !ok {
+			return hub.Access{}, false
+		}
 	}
 	if role == "" {
 		// Distinguish "no such workspace" from "not yours", as the plan says: an ordinary 404 / 403.

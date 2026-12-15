@@ -35,8 +35,41 @@ export function apiBaseFromRelay(relayUrl: string): string {
   return relayUrl.replace(/^ws(s?):/, 'http$1:').replace(/\/ws\/?$/, '').replace(/\/+$/, '')
 }
 
+export interface Member {
+  readonly userId: string
+  /** Shown when the relay knows it; otherwise the UI falls back to a short id. */
+  readonly email: string | null
+  readonly role: Role
+}
+
+export interface Invite {
+  readonly email: string
+  readonly role: Exclude<Role, 'owner'>
+}
+
+export interface People {
+  readonly members: Member[]
+  /** Only the owner receives pending invites; everyone else gets an empty list. */
+  readonly invites: Invite[]
+}
+
 export const MAX_TITLE = 200
 const isRole = (v: unknown): v is Role => v === 'owner' || v === 'editor' || v === 'viewer'
+
+function parsePeople(v: unknown): People {
+  const o = v as { members?: unknown; invites?: unknown } | null
+  const bad = () => new ApiError(502, 'The relay sent the member list in an unexpected format')
+  if (!o || !Array.isArray(o.members) || !Array.isArray(o.invites)) throw bad()
+  const members = o.members.map((m: { user_id?: unknown; email?: unknown; role?: unknown }) => {
+    if (typeof m?.user_id !== 'string' || !isRole(m.role)) throw bad()
+    return { userId: m.user_id, email: typeof m.email === 'string' && m.email ? m.email : null, role: m.role }
+  })
+  const invites = o.invites.map((i: { email?: unknown; role?: unknown }): Invite => {
+    if (typeof i?.email !== 'string' || (i.role !== 'editor' && i.role !== 'viewer')) throw bad()
+    return { email: i.email, role: i.role }
+  })
+  return { members, invites }
+}
 
 function parseWorkspace(v: unknown): WorkspaceInfo {
   const o = v as { id?: unknown; title?: unknown; role?: unknown } | null
@@ -58,7 +91,20 @@ export interface WorkspaceApiOptions {
 export interface WorkspaceApi {
   list(): Promise<WorkspaceInfo[]>
   create(title: string): Promise<WorkspaceInfo>
+  /** Everyone with access (and, for the owner, the pending invites). */
+  people(workspaceId: string): Promise<People>
+  /** Owner only. The person gets access when they sign in with that (verified) email. */
+  invite(workspaceId: string, email: string, role: Invite['role']): Promise<void>
+  withdrawInvite(workspaceId: string, email: string): Promise<void>
+  setRole(workspaceId: string, userId: string, role: Invite['role']): Promise<void>
+  removeMember(workspaceId: string, userId: string): Promise<void>
 }
+
+const json = (method: string, body: unknown): RequestInit => ({
+  method,
+  headers: { 'Content-Type': 'application/json' },
+  body: JSON.stringify(body),
+})
 
 export function createWorkspaceApi(opts: WorkspaceApiOptions): WorkspaceApi {
   const doFetch = opts.fetchImpl ?? ((...a: Parameters<typeof fetch>) => globalThis.fetch(...a))
@@ -96,6 +142,21 @@ export function createWorkspaceApi(opts: WorkspaceApiOptions): WorkspaceApi {
         body: JSON.stringify({ title }),
       })
       return parseWorkspace(await res.json())
+    },
+    async people(id) {
+      return parsePeople(await (await call(`/api/workspaces/${encodeURIComponent(id)}/members`)).json())
+    },
+    async invite(id, email, role) {
+      await call(`/api/workspaces/${encodeURIComponent(id)}/invites`, json('POST', { email, role }))
+    },
+    async withdrawInvite(id, email) {
+      await call(`/api/workspaces/${encodeURIComponent(id)}/invites/${encodeURIComponent(email)}`, { method: 'DELETE' })
+    },
+    async setRole(id, userId, role) {
+      await call(`/api/workspaces/${encodeURIComponent(id)}/members/${encodeURIComponent(userId)}`, json('PATCH', { role }))
+    },
+    async removeMember(id, userId) {
+      await call(`/api/workspaces/${encodeURIComponent(id)}/members/${encodeURIComponent(userId)}`, { method: 'DELETE' })
     },
   }
 }

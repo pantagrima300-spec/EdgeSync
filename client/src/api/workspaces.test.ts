@@ -137,3 +137,54 @@ describe('offline list cache', () => {
     expect(() => saveCachedList(list, 'alice', s)).not.toThrow()
   })
 })
+
+describe('sharing REST client', () => {
+  const PEOPLE = {
+    members: [
+      { user_id: 'u1', email: 'owner@example.test', role: 'owner' },
+      { user_id: 'u2', role: 'viewer' },
+    ],
+    invites: [{ email: 'new@example.test', role: 'editor', created_at: 'x' }],
+  }
+
+  it('reads members and invites, tolerating a member whose email is unknown', async () => {
+    const h = harness([json(200, PEOPLE)], { current: 'tok' })
+    expect(await h.api.people(WS.id)).toEqual({
+      members: [
+        { userId: 'u1', email: 'owner@example.test', role: 'owner' },
+        { userId: 'u2', email: null, role: 'viewer' },
+      ],
+      invites: [{ email: 'new@example.test', role: 'editor' }],
+    })
+    expect(h.calls[0].url).toBe(`http://relay.test/api/workspaces/${WS.id}/members`)
+  })
+
+  it('rejects malformed member lists, and an invite that claims to be an owner', async () => {
+    for (const body of [{ members: [{ user_id: 1, role: 'viewer' }], invites: [] }, { members: [], invites: [{ email: 'a@b.c', role: 'owner' }] }, { members: [] }]) {
+      const h = harness([json(200, body)], { current: 'tok' })
+      await expect(h.api.people(WS.id)).rejects.toBeInstanceOf(ApiError)
+    }
+  })
+
+  it('sends invites, role changes and removals with the right method, path and body', async () => {
+    const h = harness([new Response(null, { status: 201 }), new Response(null, { status: 204 }), new Response(null, { status: 204 }), new Response(null, { status: 204 })], { current: 'tok' })
+    await h.api.invite(WS.id, 'a+b@example.test', 'viewer')
+    await h.api.setRole(WS.id, 'u2', 'editor')
+    await h.api.removeMember(WS.id, 'u2')
+    await h.api.withdrawInvite(WS.id, 'a+b@example.test')
+    expect(h.calls.map((c) => `${c.method} ${c.url}`)).toEqual([
+      `POST http://relay.test/api/workspaces/${WS.id}/invites`,
+      `PATCH http://relay.test/api/workspaces/${WS.id}/members/u2`,
+      `DELETE http://relay.test/api/workspaces/${WS.id}/members/u2`,
+      // the "+" in the address must be percent-encoded or the relay would read it as a space
+      `DELETE http://relay.test/api/workspaces/${WS.id}/invites/a%2Bb%40example.test`,
+    ])
+    expect(JSON.parse(h.calls[0].body!)).toEqual({ email: 'a+b@example.test', role: 'viewer' })
+    expect(JSON.parse(h.calls[1].body!)).toEqual({ role: 'editor' })
+  })
+
+  it('shows the relay\'s message when an invite is refused', async () => {
+    const h = harness([json(409, 'that person already has access')], { current: 'tok' })
+    await expect(h.api.invite(WS.id, 'a@b.c', 'viewer')).rejects.toMatchObject({ status: 409, message: 'that person already has access' })
+  })
+})

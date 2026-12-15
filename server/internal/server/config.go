@@ -31,6 +31,8 @@ type Config struct {
 	// (membership lives in the database). Nil keeps the local, unauthenticated mode.
 	Auth      *auth.Verifier
 	Directory Directory
+	// Sharing, when set (it needs Auth), adds the member and invite routes and claims invites at sign-in.
+	Sharing Sharing
 
 	Hub hub.Config
 }
@@ -73,6 +75,9 @@ func (c *Config) Validate() error {
 	}
 	if c.Auth != nil && c.Directory == nil {
 		return fmt.Errorf("authentication needs a directory of workspace members")
+	}
+	if c.Sharing != nil && c.Auth == nil {
+		return fmt.Errorf("sharing needs authentication")
 	}
 	if c.Auth != nil && c.Hub.Store == nil {
 		return fmt.Errorf("authentication needs persistence: membership lives in the database")
