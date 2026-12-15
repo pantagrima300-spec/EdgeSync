@@ -1,0 +1,286 @@
+// @vitest-environment jsdom
+// The signed-in app, driven through a fake auth provider (no network, no Supabase project) and a stub
+// fetch standing in for the relay's REST API. Sockets are a stub that records the URL it was asked to open.
+import 'fake-indexeddb/auto'
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import App from './App.tsx'
+import { AuthError, type AuthProvider, type Session } from './auth/provider.ts'
+import { ReadOnlyError } from './crdt/readonly.ts'
+import { acquireWorkspace, destroyAllWorkspaces, getSync, releaseWorkspace } from './crdt/registry.ts'
+import { addTask } from './crdt/tasks.ts'
+
+class FakeWS {
+  static urls: string[] = []
+  static OPEN = 1
+  static CLOSED = 3
+  static CONNECTING = 0
+  static CLOSING = 2
+  readyState = 0
+  binaryType = 'blob'
+  onopen: unknown = null
+  onclose: unknown = null
+  onerror: unknown = null
+  onmessage: unknown = null
+  constructor(url: string | URL) {
+    FakeWS.urls.push(String(url))
+  }
+  close() {}
+  send() {}
+}
+
+const session = (token: string, userId = 'user-1'): Session => ({
+  accessToken: token,
+  expiresAt: Math.floor(Date.now() / 1000) + 3600,
+  userId,
+  email: 'person@example.test',
+})
+
+function fakeAuth(initial: Session | null) {
+  let current = initial
+  const listeners = new Set<(s: Session | null) => void>()
+  const emit = (s: Session | null) => {
+    current = s
+    for (const l of [...listeners]) l(s)
+  }
+  const provider: AuthProvider & {
+    signIn: ReturnType<typeof vi.fn>
+    signOut: ReturnType<typeof vi.fn>
+    refresh: ReturnType<typeof vi.fn>
+  } = {
+    getSession: () => Promise.resolve(current),
+    onChange: (l) => {
+      listeners.add(l)
+      return () => listeners.delete(l)
+    },
+    signIn: vi.fn((_email: string, password: string) => {
+      if (password !== 'right') return Promise.reject(new AuthError('Invalid login credentials'))
+      emit(session('tok-1'))
+      return Promise.resolve()
+    }),
+    signOut: vi.fn(() => {
+      emit(null)
+      return Promise.resolve()
+    }),
+    refresh: vi.fn(() => Promise.resolve(current)),
+  }
+  return { provider, emit }
+}
+
+const A = { id: '11111111-1111-4111-8111-aaaaaaaaaaaa', title: 'Team board', role: 'editor' }
+const V = { id: '22222222-2222-4222-8222-bbbbbbbbbbbb', title: 'Shared read-only', role: 'viewer' }
+
+type Handler = (req: { method: string; path: string; auth: string | null; body: string | null }) => Response | Promise<Response>
+function stubFetch(handler: Handler) {
+  const calls: Array<{ method: string; path: string; auth: string | null }> = []
+  const impl = ((url: string, init: RequestInit = {}) => {
+    const u = new URL(url)
+    const req = {
+      method: init.method ?? 'GET',
+      path: u.pathname,
+      auth: new Headers(init.headers).get('Authorization'),
+      body: (init.body as string) ?? null,
+    }
+    calls.push({ method: req.method, path: req.path, auth: req.auth })
+    return Promise.resolve(handler(req))
+  }) as typeof fetch
+  return { impl, calls }
+}
+const jsonRes = (status: number, body: unknown) => new Response(JSON.stringify(body), { status })
+const listOK: Handler = (req) =>
+  req.method === 'GET' ? jsonRes(200, { workspaces: [A, V] }) : jsonRes(404, 'nope')
+
+function mount(auth: AuthProvider | null, fetchImpl: typeof fetch) {
+  return render(
+    <App
+      auth={auth}
+      relayUrl="ws://relay.test/ws"
+      fetchImpl={fetchImpl}
+      syncOptions={{ WebSocketImpl: FakeWS as unknown as typeof WebSocket, maxBackoffMs: 50 }}
+    />,
+  )
+}
+
+beforeEach(() => {
+  FakeWS.urls = []
+  localStorage.clear()
+})
+afterEach(async () => {
+  cleanup()
+  await destroyAllWorkspaces()
+})
+
+describe('signed out', () => {
+  it('shows sign-in, makes no network calls, and offers a device-only workspace', async () => {
+    const { provider } = fakeAuth(null)
+    const f = stubFetch(listOK)
+    mount(provider, f.impl)
+
+    expect(await screen.findByRole('button', { name: 'Sign in' })).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: /Continue without signing in/ }))
+
+    expect(await screen.findByLabelText('Add task to To Do')).toBeTruthy()
+    expect(screen.getByText('Sync: off (local only)')).toBeTruthy()
+    expect(f.calls).toHaveLength(0)
+    expect(FakeWS.urls).toHaveLength(0)
+  })
+
+  it('shows the provider\'s message for a failed sign-in, never the password, and keeps the form usable', async () => {
+    const { provider } = fakeAuth(null)
+    mount(provider, stubFetch(listOK).impl)
+    await screen.findByRole('button', { name: 'Sign in' })
+    fireEvent.change(screen.getByLabelText('Email'), { target: { value: 'person@example.test' } })
+    fireEvent.change(screen.getByLabelText('Password'), { target: { value: 'wrong-pw-123' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Sign in' }))
+
+    const alert = await screen.findByRole('alert')
+    expect(alert.textContent).toBe('Invalid login credentials')
+    expect(document.body.textContent).not.toContain('wrong-pw-123')
+    expect((screen.getByRole('button', { name: 'Sign in' }) as HTMLButtonElement).disabled).toBe(false)
+  })
+
+  it('signs in, then lists workspaces with roles', async () => {
+    const { provider } = fakeAuth(null)
+    const f = stubFetch(listOK)
+    mount(provider, f.impl)
+    await screen.findByRole('button', { name: 'Sign in' })
+    fireEvent.change(screen.getByLabelText('Email'), { target: { value: 'person@example.test' } })
+    fireEvent.change(screen.getByLabelText('Password'), { target: { value: 'right' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Sign in' }))
+
+    expect(await screen.findByText('Team board')).toBeTruthy()
+    expect(screen.getByText('Shared read-only')).toBeTruthy()
+    expect(screen.getByText('Editor')).toBeTruthy()
+    expect(screen.getByText('Viewer (read only)')).toBeTruthy()
+    expect(f.calls[0]).toEqual({ method: 'GET', path: '/api/workspaces', auth: 'Bearer tok-1' })
+    expect(FakeWS.urls).toHaveLength(0) // nothing connects until a workspace is opened
+  })
+})
+
+describe('signed in', () => {
+  it('opens an editable workspace, sends the token to the relay, and lets the person edit', async () => {
+    const { provider } = fakeAuth(session('tok-1'))
+    mount(provider, stubFetch(listOK).impl)
+    fireEvent.click(await screen.findByText('Team board'))
+
+    const input = await screen.findByLabelText('Add task to To Do')
+    expect((input as HTMLInputElement).disabled).toBe(false)
+    await waitFor(() => expect(FakeWS.urls.length).toBeGreaterThan(0))
+    const url = new URL(FakeWS.urls[0])
+    expect(url.pathname).toBe(`/ws/${A.id}`)
+    expect(url.searchParams.get('token')).toBe('tok-1')
+    expect(screen.queryByText('Read only (viewer)')).toBeNull()
+
+    fireEvent.change(input, { target: { value: 'Ship it' } })
+    fireEvent.submit(input.closest('form')!)
+    expect(await screen.findByText('Ship it')).toBeTruthy()
+  })
+
+  it('makes a viewer workspace read-only: disabled inputs, a visible badge, and the mutators refuse', async () => {
+    const { provider } = fakeAuth(session('tok-1'))
+    mount(provider, stubFetch(listOK).impl)
+    fireEvent.click(await screen.findByText('Shared read-only'))
+
+    await screen.findByLabelText('Kanban board')
+    expect(screen.getByText('Read only (viewer)')).toBeTruthy()
+    expect((screen.getByLabelText('Add task to To Do') as HTMLInputElement).disabled).toBe(true)
+    expect((screen.getByLabelText('Technical notes (Markdown)') as HTMLTextAreaElement).disabled).toBe(true)
+
+    // Second layer: even code that bypasses the disabled controls cannot write through the app's mutators.
+    const handle = acquireWorkspace(V.id) // same ref-counted doc the screen uses
+    try {
+      expect(() => addTask(handle.tasks, { title: 'sneaky', column: 'todo' })).toThrow(ReadOnlyError)
+    } finally {
+      releaseWorkspace(V.id)
+    }
+  })
+
+  it('hands a refreshed token to the live connection without rebuilding the workspace', async () => {
+    const { provider, emit } = fakeAuth(session('tok-1'))
+    mount(provider, stubFetch(listOK).impl)
+    fireEvent.click(await screen.findByText('Team board'))
+    await screen.findByLabelText('Add task to To Do')
+    await waitFor(() => expect(getSync(A.id)).not.toBeNull())
+    const spy = vi.spyOn(getSync(A.id)!, 'setToken')
+    const socketsBefore = FakeWS.urls.length
+
+    act(() => emit(session('tok-2')))
+
+    await waitFor(() => expect(spy).toHaveBeenCalledWith('tok-2'))
+    expect(FakeWS.urls.length).toBe(socketsBefore) // no reconnect just because the token changed
+    expect(screen.getByLabelText('Add task to To Do')).toBeTruthy() // still mounted
+  })
+
+  it('creates a workspace through the relay and opens it', async () => {
+    const { provider } = fakeAuth(session('tok-1'))
+    const made = { id: '33333333-3333-4333-8333-cccccccccccc', title: 'Fresh', role: 'owner' }
+    const f = stubFetch((req) =>
+      req.method === 'POST' ? jsonRes(201, made) : jsonRes(200, { workspaces: [] }),
+    )
+    mount(provider, f.impl)
+    fireEvent.change(await screen.findByLabelText('New workspace title'), { target: { value: 'Fresh' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Create' }))
+
+    expect(await screen.findByText('Fresh')).toBeTruthy() // the header title of the opened workspace
+    await screen.findByLabelText('Add task to To Do')
+    expect(f.calls.some((c) => c.method === 'POST' && c.auth === 'Bearer tok-1')).toBe(true)
+  })
+
+  it('goes back to the list and signs out', async () => {
+    const { provider } = fakeAuth(session('tok-1'))
+    mount(provider, stubFetch(listOK).impl)
+    fireEvent.click(await screen.findByText('Team board'))
+    await screen.findByLabelText('Add task to To Do')
+    fireEvent.click(screen.getByRole('button', { name: '← Workspaces' }))
+    expect(await screen.findByText('Your workspaces')).toBeTruthy()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Sign out' }))
+    expect(await screen.findByRole('button', { name: 'Sign in' })).toBeTruthy()
+    expect(provider.signOut).toHaveBeenCalled()
+  })
+})
+
+describe('when the relay is not happy', () => {
+  it('asks for a new sign-in when a refresh does not fix a 401', async () => {
+    const { provider } = fakeAuth(session('tok-1'))
+    mount(provider, stubFetch(() => jsonRes(401, 'no')).impl)
+    expect((await screen.findByRole('alert')).textContent).toMatch(/no longer accepts your sign-in/i)
+    expect(provider.refresh).toHaveBeenCalledTimes(1)
+  })
+
+  it('falls back to the last known list when the relay is unreachable (offline-first)', async () => {
+    const { provider } = fakeAuth(session('tok-1'))
+    mount(provider, stubFetch(listOK).impl)
+    await screen.findByText('Team board') // caches the list
+    cleanup()
+
+    const down = (() => Promise.reject(new TypeError('Failed to fetch'))) as typeof fetch
+    mount(provider, down)
+    expect(await screen.findByText('Team board')).toBeTruthy()
+    expect(screen.getByText(/list from your last visit/)).toBeTruthy()
+    // and the viewer role survives offline, so the UI stays read-only
+    fireEvent.click(screen.getByText('Shared read-only'))
+    await screen.findByLabelText('Kanban board')
+    expect(screen.getByText('Read only (viewer)')).toBeTruthy()
+  })
+
+  it('shows an error with a retry when the relay is down and nothing is cached', async () => {
+    const { provider } = fakeAuth(session('tok-1'))
+    const down = (() => Promise.reject(new TypeError('Failed to fetch'))) as typeof fetch
+    mount(provider, down)
+    expect((await screen.findByRole('alert')).textContent).toMatch(/Could not reach the relay/)
+    expect(screen.getByRole('button', { name: 'Try again' })).toBeTruthy()
+  })
+
+  it('never mixes one person\'s cached list into another\'s', async () => {
+    const one = fakeAuth(session('tok-1', 'user-1'))
+    mount(one.provider, stubFetch(listOK).impl)
+    await screen.findByText('Team board')
+    cleanup()
+
+    const two = fakeAuth(session('tok-9', 'user-2'))
+    mount(two.provider, (() => Promise.reject(new TypeError('Failed to fetch'))) as typeof fetch)
+    expect((await screen.findByRole('alert')).textContent).toMatch(/Could not reach the relay/)
+    expect(screen.queryByText('Team board')).toBeNull()
+  })
+})

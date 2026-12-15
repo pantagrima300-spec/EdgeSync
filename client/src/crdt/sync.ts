@@ -218,6 +218,11 @@ export function openSync(handle: WorkspaceDoc, options: SyncOptions = {}): SyncH
   }
 
   let blockedDetail: string | null = null
+  // The relay ends a socket at its token's expiry (4401) even if the app has refreshed the token since: the
+  // token is checked once, at connect. `tokenAtConnect` lets us tell "expired and a newer token is waiting"
+  // (reconnect at once) from "expired and nothing newer" (blocked until setToken).
+  let blockedByExpiry = false
+  let tokenAtConnect: string | undefined
   const tooLargeDetail = (bytes: number) =>
     `This workspace is too large to sync (${Math.round(bytes / 1024)} KiB; relay limit ` +
     `${Math.round(maxFrameBytes / 1024)} KiB). Your data is safe on this device.`
@@ -280,6 +285,11 @@ export function openSync(handle: WorkspaceDoc, options: SyncOptions = {}): SyncH
       onProviderChange()
     } else if (info.code === CLOSE_TOKEN_EXPIRED) {
       // Reconnecting with the same token would be refused again: wait for setToken + retry.
+      if (provider.params.token && provider.params.token !== tokenAtConnect && !destroyed) {
+        connectIfFits() // a fresh token arrived while the old socket was still open
+        return
+      }
+      blockedByExpiry = true
       blockedDetail = 'Your sign-in expired. Sign in again to keep syncing. Your data is safe on this device.'
       onProviderChange()
     }
@@ -308,11 +318,14 @@ export function openSync(handle: WorkspaceDoc, options: SyncOptions = {}): SyncH
     const bytes = stateBytes()
     sizeRatio = Math.round((bytes / maxFrameBytes) * 100) / 100
     if (exceedsLimit(bytes)) {
+      blockedByExpiry = false
       blockedDetail = tooLargeDetail(bytes)
       refresh()
       return
     }
     blockedDetail = null
+    blockedByExpiry = false
+    tokenAtConnect = provider.params.token
     provider.connect()
     refresh()
   }
@@ -340,6 +353,8 @@ export function openSync(handle: WorkspaceDoc, options: SyncOptions = {}): SyncH
     setToken(next) {
       if (next) provider.params.token = next
       else delete provider.params.token
+      // Waiting for exactly this: reconnect now instead of making the app also call retry().
+      if (next && blockedByExpiry && started && !destroyed) connectIfFits()
     },
     retry() {
       if (destroyed || !started || blockedDetail === null) return

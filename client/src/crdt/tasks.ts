@@ -7,6 +7,7 @@
 // Every public mutator runs in ONE transaction => one Yjs update => one atomic frame for
 // IndexedDB and (in M3) the network. Peers never observe a half-created task.
 import * as Y from 'yjs'
+import { assertWritable } from './readonly.ts'
 import { COLUMNS, type ColumnId, type Task, type TaskMap } from './schema.ts'
 
 export const MAX_TITLE_LENGTH = 200
@@ -82,6 +83,7 @@ export function addTask(
   tasks: Y.Map<TaskMap>,
   input: { title: string; column: ColumnId },
 ): string {
+  assertWritable(tasks.doc)
   const title = validateTitle(input.title)
   if (!isColumnId(input.column)) throw new TaskValidationError(`Unknown column: ${input.column}`)
   const id = crypto.randomUUID()
@@ -102,6 +104,7 @@ export function addTask(
 }
 
 export function updateTitle(tasks: Y.Map<TaskMap>, id: string, rawTitle: string): void {
+  assertWritable(tasks.doc)
   const title = validateTitle(rawTitle)
   const map = requireTask(tasks, id)
   if (map.get('title') === title) return
@@ -121,6 +124,7 @@ export function moveTask(
   column: ColumnId,
   beforeId?: string | null,
 ): void {
+  assertWritable(tasks.doc)
   if (!isColumnId(column)) throw new TaskValidationError(`Unknown column: ${column}`)
   const map = requireTask(tasks, id)
   docOf(tasks).transact(() => {
@@ -158,6 +162,7 @@ export function moveTask(
 }
 
 export function deleteTask(tasks: Y.Map<TaskMap>, id: string): void {
+  assertWritable(tasks.doc)
   if (!tasks.has(id)) return
   docOf(tasks).transact(() => tasks.delete(id))
 }

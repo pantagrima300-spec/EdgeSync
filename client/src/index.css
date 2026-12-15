@@ -73,3 +73,14 @@ ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
 
 .btn-small { font: inherit; font-size: 0.8rem; padding: 0.15rem 0.6rem; border-radius: 999px; border: 1px solid var(--accent); background: transparent; color: inherit; cursor: pointer; }
 .btn-small:hover { background: color-mix(in srgb, var(--accent) 15%, transparent); }
+
+/* M4e: sign-in, workspace picker, header extras */
+.topbar-left, .topbar-right { display: flex; align-items: center; gap: 10px; }
+.ws-title { font-weight: 600; }
+.muted { color: var(--muted); }
+.signin, .picker { max-width: 420px; display: flex; flex-direction: column; gap: 12px; }
+.signin form { display: flex; flex-direction: column; gap: 10px; }
+.signin label { display: flex; flex-direction: column; gap: 4px; font-size: 13px; color: var(--muted); }
+.picker-list { list-style: none; padding: 0; margin: 0; display: flex; flex-direction: column; gap: 6px; }
+.picker-item { width: 100%; display: flex; justify-content: space-between; align-items: center; gap: 12px; text-align: left; }
+.pill-readonly { background: var(--border); }

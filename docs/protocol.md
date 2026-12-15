@@ -143,7 +143,7 @@ read-only client with local edits is not stuck in a reconnect loop; those edits 
 **Token lifetime:** a socket is closed with **4401** when its token's `exp` passes. y-websocket treats
 4400-4499 as terminal, and `crdt/sync.ts` shows `blocked` ("sign-in expired") until the app calls
 `setToken(fresh)` then `retry()`. A browser cannot see the HTTP status of a refused upgrade (it just sees a
-failed connection), so the client should check access through the REST API before connecting (M4e).
+failed connection), so the client checks access through the REST API before connecting (docs/auth.md).
 
 **REST** (only when authentication is on; `Authorization: Bearer`; CORS preflight answered for allowed origins):
 `GET /api/workspaces` -> `{"workspaces":[{id,title,role,created_at}]}`;

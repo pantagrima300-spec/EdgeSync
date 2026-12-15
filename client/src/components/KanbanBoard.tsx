@@ -1,6 +1,7 @@
 import { useCallback, useMemo, useState, type DragEvent, type FormEvent } from 'react'
 import type * as Y from 'yjs'
 import { COLUMNS, COLUMN_LABELS, type ColumnId, type TaskMap } from '../crdt/schema.ts'
+import { ReadOnlyError } from '../crdt/readonly.ts'
 import { addTask, deleteTask, groupByColumn, MAX_TITLE_LENGTH, moveTask, TaskValidationError, updateTitle } from '../crdt/tasks.ts'
 import { useTasks } from '../store/useTasks.ts'
 import { DRAG_MIME, TaskCard, type CardActions } from './TaskCard.tsx'
@@ -57,8 +58,9 @@ export function KanbanBoard({ tasks, disabled = false }: Props) {
       setError(null)
       return null
     } catch (err) {
-      const message = err instanceof TaskValidationError ? err.message : 'Something went wrong'
-      if (!(err instanceof TaskValidationError)) console.error(err)
+      const expected = err instanceof TaskValidationError || err instanceof ReadOnlyError
+      const message = expected ? err.message : 'Something went wrong'
+      if (!expected) console.error(err)
       if (!inline) setError(message)
       return message
     }

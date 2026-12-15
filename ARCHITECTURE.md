@@ -74,8 +74,9 @@ measured and recorded in `docs/benchmarks.md` with the test environment.
 | M4b hub persistence (load, write-behind, restart survival) | done |
 | M4c client-assisted compaction (barrier, snapshot upload, snapshot-vector Step1, retention purge) | done; opt-in |
 | M4d JWT auth, membership, roles, REST workspaces, authenticated snapshot | done; tested with locally signed tokens, NOT yet against a real Supabase project |
-| M4e client sign-in, M4f containers | pending |
+| M4e client sign-in (Supabase SDK behind an interface), workspace list over REST, token refresh, read-only viewers, offline list cache | done; tested with a fake provider and locally signed tokens, NOT against a real Supabase project (docs/auth.md) |
+| M4f containers, README | pending |
 | M5 load test, benchmarks, README | pending |
 
 Database tests run against a throwaway Postgres (see `scripts/dev-db.ps1`); containers are
-verified with Podman, not Docker. No Supabase project exists yet (needed from M4d).
+verified with Podman, not Docker. No Supabase project exists yet: real sign-in is unverified (see docs/auth.md).

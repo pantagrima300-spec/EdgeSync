@@ -1,0 +1,69 @@
+# Sign-in, workspaces and roles (client side, M4e)
+
+The relay side (token checks, roles, REST) is in `protocol.md` > "Authentication and roles". This page is
+the client half and how to connect it to a real Supabase project.
+
+## Modes
+
+| Environment | What the app does |
+| --- | --- |
+| `VITE_SUPABASE_URL` / `VITE_SUPABASE_ANON_KEY` both empty | **Local-only mode**, unchanged from before M4e: one workspace, no sign-in, sync to `VITE_RELAY_URL` if it is reachable. Use it with a relay that has no authentication. |
+| both set | Sign-in screen. Signed out you can still "continue without signing in": a device-only workspace with sync **off**. Signed in: the workspace list, then the workspace. |
+
+## How a signed-in session flows
+
+1. `auth/supabase.ts` (the only file that imports the Supabase SDK) signs in with email and password and keeps
+   the session in the browser's storage; the SDK refreshes the access token before it expires.
+2. `GET /api/workspaces` (REST, `Authorization: Bearer`) returns the workspaces you may open and your **role**.
+   On a 401 the client refreshes the session once and retries; if that fails you are asked to sign in again.
+   The relay is asked over REST first because a browser cannot see the status of a refused WebSocket upgrade.
+3. Opening a workspace connects `ws://.../ws/<id>?token=<jwt>`.
+4. When the SDK refreshes the token, `useWorkspace` calls `setToken` on the live sync. The relay checks a token
+   only when a socket opens and ends the socket (close 4401) at that token's expiry, so the client reconnects
+   with the fresh token at that moment. If no fresh token exists, the status shows "stopped: sign-in expired"
+   until one arrives. Your data stays on the device either way.
+5. A **viewer** gets a read-only UI (disabled inputs, "Read only (viewer)") and the editing functions refuse
+   (`crdt/readonly.ts`), so nothing is written locally that could never sync.
+
+## Offline
+
+The last workspace list (ids, titles, roles) is cached per user in `localStorage`. If the relay is unreachable
+the list screen shows that cache, so you can still open and edit what you used before. The cache is only for
+convenience; the relay re-checks everything when a socket opens.
+
+## Connect a real Supabase project (this is the part that has NOT been verified)
+
+Nothing here was run against a real project: tests use locally signed tokens and a fake sign-in provider.
+Please do these steps yourself, and **do not paste keys or secrets into chat or into a commit**.
+
+1. Create a Supabase project. In **Authentication > Users** add a test user (email + password).
+2. In **Project Settings > API** note the project URL and the **anon** (public) key. Put them in
+   `client/.env.local` (see `client/.env.example`).
+3. Decide how the relay verifies tokens (Project Settings > API > JWT settings):
+   - project signs with a **shared secret** (HS256): export it in the shell that starts the relay, never as a flag:
+     `$env:EDGESYNC_JWT_SECRET = '<the JWT secret>'`
+   - project uses **asymmetric signing keys** (RS256/ES256): start the relay with
+     `-jwks-url https://<project-ref>.supabase.co/auth/v1/.well-known/jwks.json`
+   - either way add `-jwt-issuer https://<project-ref>.supabase.co/auth/v1`
+   Supabase's current options change over time; check the dashboard and the Supabase docs for what your
+   project uses.
+4. Start the relay with a database (`EDGESYNC_DATABASE_URL`) and those options, run `npm run dev`, sign in,
+   create a workspace, and open it. Expected: status "Sync: in step with relay".
+5. Failure cases to try: a wrong password (message from Supabase), stopping the relay (cached list appears),
+   a second user added to `workspace_members` as `viewer` (read-only badge, inputs disabled).
+
+If step 4 fails with the relay answering 401, look at the relay log (it logs why, never the token): the usual
+causes are a wrong issuer, an algorithm that does not match the configured key source, or an expired token.
+
+## Known limits
+
+- Sign-out does **not** delete the workspace copies stored on this device (that data is yours and is how offline
+  works). On a shared computer, clear site data too.
+- Role changes and removed members take effect when the socket next connects or the token expires, not instantly.
+- There is no member-invitation UI or API yet; add rows to `workspace_members` in SQL.
+- Email + password only; no OAuth providers, password reset, or sign-up screen.
+- Whether the SDK returns a stored session while offline (with an expired token) is vendor behaviour that has not
+  been checked; if it does not, an offline cold start shows the sign-in screen, and "continue without signing in"
+  is the way to work offline in that case.
+- `auth/devProvider.ts` exists only for development (`VITE_DEV_FAKE_AUTH=1` under `npm run dev`) and is removed
+  from production builds (checked by searching the built bundle for its storage key).

@@ -10,6 +10,7 @@
 // Y.Text indexes are UTF-16 code units, the same unit as JS string indexes and
 // <textarea> selection offsets, so indexes translate without conversion.
 import * as Y from 'yjs'
+import { assertWritable } from './readonly.ts'
 
 export interface TextEdit {
   index: number
@@ -66,6 +67,7 @@ export function computeEdit(oldText: string, newText: string, caret?: number): T
 
 /** Applies the edit as ONE transaction (one Yjs update). */
 export function applyTextEdit(ytext: Y.Text, edit: TextEdit): void {
+  assertWritable(ytext.doc)
   const run = () => {
     if (edit.deleteCount > 0) ytext.delete(edit.index, edit.deleteCount)
     if (edit.insert.length > 0) ytext.insert(edit.index, edit.insert)

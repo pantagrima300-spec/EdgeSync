@@ -11,7 +11,7 @@ const SYNC_LABEL: Record<SyncStatus, string> = {
   connected: 'Sync: connected, waiting for relay',
   synced: 'Sync: in step with relay',
   disconnected: 'Sync: relay unreachable, retrying',
-  blocked: 'Sync: stopped, workspace too large',
+  blocked: 'Sync: stopped',
   disabled: 'Sync: off (local only)',
 }
 
@@ -24,7 +24,11 @@ const STORAGE_LABEL: Record<StorageStatus, string> = {
 }
 
 /** The "saved" label is only ever shown when doc.ts has verified the write (see CRDT_DESIGN.md). */
-export function StatusBar({ handle, workspaceId }: { handle: WorkspaceDoc | null; workspaceId: string }) {
+export function StatusBar({ handle, workspaceId, readOnly = false }: {
+  handle: WorkspaceDoc | null
+  workspaceId: string
+  readOnly?: boolean
+}) {
   const sync = useSyncState(workspaceId, handle !== null)
   const storage = useStorageState(handle)
   const online = useOnlineStatus()
@@ -32,6 +36,11 @@ export function StatusBar({ handle, workspaceId }: { handle: WorkspaceDoc | null
 
   return (
     <div className="status-bar">
+      {readOnly && (
+        <span className="pill pill-readonly" title="Your role is viewer: you can read and see who is here, but not edit.">
+          Read only (viewer)
+        </span>
+      )}
       <span
         className={`pill pill-${storage.status}`}
         role="status"

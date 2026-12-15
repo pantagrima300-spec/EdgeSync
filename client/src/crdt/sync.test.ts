@@ -375,3 +375,48 @@ describe('access tokens', () => {
     expect(calls[1].headers.Authorization).toBeUndefined()
   })
 })
+
+describe('token refresh (M4e)', () => {
+  const tokenOf = (url: string) => new URLSearchParams(url.split('?')[1] ?? '').get('token')
+
+  it('reconnects at once with the fresh token when the old socket is ended at its expiry', async () => {
+    const c = client(uniqueRoom(), { token: 'old' })
+    await waitFor(() => status(c) === 'synced', 'synced')
+    const before = relay.accepted()
+
+    c.sync.setToken('fresh') // the app refreshed early; the open socket still carries the old token
+    expect(relay.accepted()).toBe(before) // setToken alone does not interrupt a healthy connection
+    relay.closeAll(4401, 'token expired') // the relay ends the socket at the OLD token's exp
+
+    await waitFor(() => relay.accepted() === before + 1, 'an automatic reconnect')
+    await waitFor(() => status(c) === 'synced', 'synced again')
+    expect(tokenOf(relay.urls[relay.urls.length - 1])).toBe('fresh')
+  })
+
+  it('stays blocked after 4401 when no newer token exists, and a later setToken alone resumes (no retry needed)', async () => {
+    const c = client(uniqueRoom(), { token: 'only' })
+    await waitFor(() => status(c) === 'synced', 'synced')
+    const before = relay.accepted()
+
+    relay.closeAll(4401, 'token expired')
+    await waitFor(() => status(c) === 'blocked', 'blocked')
+    await new Promise((r) => setTimeout(r, 600))
+    expect(relay.accepted()).toBe(before)
+
+    c.sync.setToken('renewed')
+    await waitFor(() => status(c) === 'synced', 'resumed by setToken alone')
+    expect(tokenOf(relay.urls[relay.urls.length - 1])).toBe('renewed')
+  })
+
+  it('does not let a token refresh override a size block', async () => {
+    const c = client(uniqueRoom(), { token: 't', maxFrameBytes: 64 })
+    await waitFor(() => status(c) === 'synced', 'synced while tiny')
+    c.ws.tasks.doc!.transact(() => c.ws.notes.insert(0, 'x'.repeat(500)))
+    relay.closeAll(4401, 'token expired')
+    await waitFor(() => status(c) === 'blocked', 'blocked')
+    c.sync.setToken('fresh')
+    await new Promise((r) => setTimeout(r, 300))
+    expect(status(c)).toBe('blocked')
+    expect(c.sync.getState().detail).toMatch(/too large/i)
+  })
+})
