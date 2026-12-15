@@ -1,0 +1,71 @@
+# EdgeSync: database + relay + web app.
+#   cp .env.example .env      (fill it in; .env is git-ignored)
+#   docker compose up --build        or        podman compose up --build
+# Or use scripts/stack.ps1. See README.md and docs/auth.md.
+#
+# Security defaults: Postgres is reachable only from this Compose network (no published port); the relay and
+# web app are published on 127.0.0.1 only; containers run as non-root with a read-only filesystem and no
+# Linux capabilities. Nothing here terminates TLS: put a TLS proxy in front before exposing it to others
+# (browsers need wss:// from an https:// page).
+name: edgesync
+
+services:
+  db:
+    image: docker.io/library/postgres:16-alpine
+    environment:
+      POSTGRES_USER: edgesync
+      POSTGRES_DB: edgesync
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env (letters and digits only)}
+    volumes:
+      - db-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U edgesync -d edgesync"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    restart: unless-stopped
+
+  relay:
+    build: ./server
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      EDGESYNC_DATABASE_URL: postgres://edgesync:${POSTGRES_PASSWORD}@db:5432/edgesync?sslmode=disable
+      EDGESYNC_MIGRATE: "true"
+      # The relay refuses to start a database-backed instance on 0.0.0.0 without a key source, so a missing
+      # EDGESYNC_JWT_SECRET / EDGESYNC_JWKS_URL fails loudly instead of running open.
+      EDGESYNC_JWT_SECRET: ${EDGESYNC_JWT_SECRET:-}
+      EDGESYNC_JWKS_URL: ${EDGESYNC_JWKS_URL:-}
+      EDGESYNC_JWT_ISSUER: ${EDGESYNC_JWT_ISSUER:-}
+      EDGESYNC_ALLOWED_ORIGINS: localhost:${WEB_PORT:-8081},127.0.0.1:${WEB_PORT:-8081}
+      EDGESYNC_ENABLE_COMPACTION: ${EDGESYNC_ENABLE_COMPACTION:-true}
+    ports:
+      - "127.0.0.1:${RELAY_PORT:-8080}:8080"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    restart: unless-stopped
+
+  web:
+    build:
+      context: ./client
+      args:
+        VITE_RELAY_URL: ws://localhost:${RELAY_PORT:-8080}/ws
+        VITE_SUPABASE_URL: ${VITE_SUPABASE_URL:-}
+        VITE_SUPABASE_ANON_KEY: ${VITE_SUPABASE_ANON_KEY:-}
+    depends_on:
+      - relay
+    ports:
+      - "127.0.0.1:${WEB_PORT:-8081}:8080"
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    restart: unless-stopped
+
+volumes:
+  db-data:

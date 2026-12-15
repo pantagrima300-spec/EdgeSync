@@ -55,6 +55,20 @@ Please do these steps yourself, and **do not paste keys or secrets into chat or 
 If step 4 fails with the relay answering 401, look at the relay log (it logs why, never the token): the usual
 causes are a wrong issuer, an algorithm that does not match the configured key source, or an expired token.
 
+## Running it in containers
+
+Once the values from the steps above are in the repo-root `.env` (copy `.env.example`; it is git-ignored):
+
+```powershell
+.\scripts\stack.ps1 up
+.\scripts\stack.ps1 smoke
+```
+
+- `VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY` are compiled into the web image: they are public values. If you change them, rebuild (`up` does).
+- The relay needs `EDGESYNC_JWT_SECRET` (shared-secret projects) or `EDGESYNC_JWKS_URL` (asymmetric keys), and should have `EDGESYNC_JWT_ISSUER`. Without a key source it refuses to start.
+- The relay image checks `/healthz` itself, but Podman builds OCI images, which ignore `HEALTHCHECK`; use `podman build --format docker` if you want it, or rely on `stack.ps1 smoke`.
+- Passwords: `POSTGRES_PASSWORD` goes into a URL, so use letters and digits only.
+
 ## Known limits
 
 - Sign-out does **not** delete the workspace copies stored on this device (that data is yours and is how offline
