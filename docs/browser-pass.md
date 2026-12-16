@@ -28,7 +28,7 @@ engine.** Nothing here is a security audit.
 **Timing is not measured.** For 5a/5b I observed the effect on the next check after the click (a few seconds). The
 "within about 3 s" figure comes from the automated e2e tests, not from this pass.
 
-## Findings (1 and 2 fixed afterwards; 3-6 open)
+## Findings (all six fixed afterwards)
 
 1. **FIXED. Stale text, contradicts M6b.** The People panel still says "Removing someone takes effect when their connection
    next restarts, not instantly." Removal now closes the connection within seconds (check 5b). Wrong text, one string
@@ -38,14 +38,14 @@ engine.** Nothing here is a security audit.
    under "Pending invites" until I closed and reopened it. The status bar already said "1 other here".
    The panel now re-reads the list every 5 s while open (paused while the tab is hidden or an action is running; a
    failed refresh keeps the list and shows no error; an expired session is handed to the app).
-3. **No confirmation before Remove.** One click removes a member immediately. It is recoverable (re-invite), but
+3. **FIXED. No confirmation before Remove.** One click removes a member immediately. It is recoverable (re-invite), but
    anyone who removes someone by a mis-click causes a visible disconnect.
-4. **Workspace list is not refetched when the session changes in place.** After the dev session was swapped from an
+4. **FIXED. Workspace list is not refetched when the session changes in place.** After the dev session was swapped from an
    unverified to a verified Carol, the list stayed empty until a page reload. I did not test a real token refresh, so
    I do not know whether a real "email just got verified" flow hits this.
-5. **A "removed" notice survives a change of signed-in user.** Bob's removal notice was still shown under Carol's
+5. **FIXED. A "removed" notice survives a change of signed-in user.** Bob's removal notice was still shown under Carol's
    session. Only matters on a shared device.
-6. **Owner row shows `11111111… (you)`** (a truncated user id), not an email, because the owner's row stores no email.
+6. **FIXED (client only). Owner row shows `11111111… (you)`** (a truncated user id), not an email, because the owner's row stores no email.
    Cosmetic.
 
 ## Not covered
@@ -69,3 +69,28 @@ and 6 mutation checks on the refresh and wording code, all caught. In the real b
 open, Bob claimed his invite from the other origin and the owner's panel moved him from "Pending invites" to the member
 list (with a role selector) without a close, reopen or reload; the new wording was displayed. The refresh interval was
 not timed in the browser: I looked after the claim and the update had already happened.
+
+## Second round of fixes (findings 3-6)
+
+- **3, confirm before Remove.** The first click turns the row into "Remove them? [Yes, remove] [Cancel]" (Escape also
+  cancels); only "Yes, remove" calls the relay. Verified live: after the first click the database still had both members.
+- **4, list refetch.** The picker re-reads the list quietly (no loading flash; a failed read keeps what is on screen; an
+  older slow read cannot overwrite a newer one) when the access token changes and when the tab regains focus. Verified
+  live: with Bob on the picker, a second workspace shared by the owner appeared after his token changed, no reload.
+  Cost: one extra list request per token refresh (about hourly) and per window focus.
+- **5, user switch.** The signed-in view is keyed by user id, so a different person signing in starts it afresh: no old
+  notice, open workspace or People panel. Verified live: switching the tab from the owner to Bob with the owner's
+  workspace and panel open landed Bob on his own picker.
+- **6, owner row.** Your own row shows your session email when the relay has none for you. **Client-only by choice:**
+  another member looking at the owner's row still sees a short id, because the server never stores the owner's email
+  (only invite claims record one). Recording it at workspace creation would need a server change and a migration.
+
+Also changed: the member rows wrap so a long email is not split when the confirmation appears.
+
+Tests: 10 new unit tests (client suite 232 passing, e2e 32 passing, typecheck and build clean). 14 mutation checks on the
+new logic; one survived the first time (a slow, older refresh overwriting a newer one), a test for it was added and the
+mutant is now caught.
+
+Not changed, noticed on the way: once a session has been told its token is rejected ("Sign out and sign in again"), a
+fresh token for the same user does not clear that message; signing out and in does. This was not in the original
+findings and I did not investigate whether real token refresh can hit it.

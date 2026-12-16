@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, type FormEvent } from 'react'
+import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 import {
   ApiError,
   loadCachedList,
@@ -12,6 +12,8 @@ import {
 interface Props {
   api: WorkspaceApi
   userId: string
+  /** The current access token. When it changes (a refresh, or a different verification state) the list is re-read quietly. */
+  token?: string
   onOpen: (workspace: WorkspaceInfo) => void
   /** The relay rejected the token and a refresh did not help. */
   onSessionExpired: () => void
@@ -24,7 +26,7 @@ type Load =
 
 const ROLE_LABEL = { owner: 'Owner', editor: 'Editor', viewer: 'Viewer (read only)' } as const
 
-export function WorkspacePicker({ api, userId, onOpen, onSessionExpired }: Props) {
+export function WorkspacePicker({ api, userId, token, onOpen, onSessionExpired }: Props) {
   const [load, setLoad] = useState<Load>({ state: 'loading' })
   const [title, setTitle] = useState('')
   const [creating, setCreating] = useState(false)
@@ -57,6 +59,44 @@ export function WorkspacePicker({ api, userId, onOpen, onSessionExpired }: Props
       cancelled = true
     }
   }, [api, userId, attempt, onSessionExpired])
+
+  // Quiet re-read: no loading flash, and a failure leaves what is on screen alone. Runs when the token changes
+  // (an invite can become claimable once the person's email is verified) and when the tab regains focus (an
+  // owner may have invited or removed them meanwhile).
+  const quietSeq = useRef(0)
+  const quietRefresh = useCallback(() => {
+    const seq = ++quietSeq.current
+    api.list().then(
+      (list) => {
+        if (seq !== quietSeq.current) return // a newer read is already in flight
+        saveCachedList(list, userId)
+        setLoad({ state: 'ready', list, offline: false })
+      },
+      (err: unknown) => {
+        if (seq === quietSeq.current && err instanceof SessionExpiredError) onSessionExpired()
+      },
+    )
+  }, [api, userId, onSessionExpired])
+  const firstToken = useRef(true)
+  useEffect(() => {
+    if (firstToken.current) {
+      firstToken.current = false // the first token is the one the first load already used
+      return
+    }
+    quietRefresh()
+  }, [token, quietRefresh])
+  useEffect(() => {
+    const onFocus = () => {
+      if (!document.hidden) quietRefresh()
+    }
+    window.addEventListener('focus', onFocus)
+    document.addEventListener('visibilitychange', onFocus)
+    return () => {
+      quietSeq.current++ // drop any read still in flight
+      window.removeEventListener('focus', onFocus)
+      document.removeEventListener('visibilitychange', onFocus)
+    }
+  }, [quietRefresh])
 
   const create = useCallback(
     async (e: FormEvent) => {

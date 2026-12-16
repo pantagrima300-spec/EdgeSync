@@ -340,6 +340,95 @@ describe('when the relay changes our access while a workspace is open', () => {
     })
   }
 
+  it('re-reads the workspace list quietly when the token changes (an invite may now be claimable), without a loading flash', async () => {
+    let list: unknown[] = [V]
+    const { provider, emit } = fakeAuth(session('tok-1'))
+    const f = stubFetch((req) => (req.path === '/api/workspaces' ? jsonRes(200, { workspaces: list }) : jsonRes(404, 'nope')))
+    mount(provider, f.impl)
+    await screen.findByText('Shared read-only')
+    expect(screen.queryByText('Team board')).toBeNull()
+    const before = f.calls.length
+
+    list = [V, A] // the invite got claimed on the relay
+    act(() => emit(session('tok-1'))) // the same token again: nothing to re-read
+    await new Promise((r) => setTimeout(r, 30))
+    expect(f.calls.length).toBe(before)
+
+    act(() => emit(session('tok-2')))
+    expect(screen.queryByText(/Loading your workspaces/)).toBeNull() // quiet: the list stays on screen
+    await screen.findByText('Team board')
+    expect(f.calls.at(-1)?.auth).toBe('Bearer tok-2')
+  })
+
+  it('keeps the list on screen when a quiet re-read fails', async () => {
+    let fail = false
+    const { provider, emit } = fakeAuth(session('tok-1'))
+    mount(provider, stubFetch((req) => (fail ? jsonRes(503, 'down') : req.path === '/api/workspaces' ? jsonRes(200, { workspaces: [A, V] }) : jsonRes(404, 'nope'))).impl)
+    await screen.findByText('Team board')
+    fail = true
+    act(() => emit(session('tok-2')))
+    await new Promise((r) => setTimeout(r, 50))
+    expect(screen.getByText('Team board')).toBeTruthy()
+    expect(screen.queryByRole('alert')).toBeNull()
+  })
+
+  it('ignores a slow, older re-read that finishes after a newer one (no stale list)', async () => {
+    let release: (r: Response) => void = () => {}
+    const slow = new Promise<Response>((res) => (release = res))
+    const { provider, emit } = fakeAuth(session('tok-1'))
+    mount(provider, stubFetch((req) => {
+      if (req.path !== '/api/workspaces') return jsonRes(404, 'nope')
+      if (req.auth === 'Bearer tok-2') return slow // the older read: still in flight
+      if (req.auth === 'Bearer tok-3') return jsonRes(200, { workspaces: [V, A] }) // the newer read: already answered
+      return jsonRes(200, { workspaces: [V] })
+    }).impl)
+    await screen.findByText('Shared read-only')
+
+    act(() => emit(session('tok-2')))
+    act(() => emit(session('tok-3')))
+    await screen.findByText('Team board') // the newer answer is on screen
+    release(jsonRes(200, { workspaces: [V] })) // now the older, outdated answer arrives
+    await new Promise((r) => setTimeout(r, 50))
+    expect(screen.getByText('Team board')).toBeTruthy() // and does not overwrite it
+  })
+
+  it('re-reads the list when the tab regains focus (the owner may have invited or removed us meanwhile)', async () => {
+    let list: unknown[] = [V]
+    const { provider } = fakeAuth(session('tok-1'))
+    mount(provider, stubFetch((req) => (req.path === '/api/workspaces' ? jsonRes(200, { workspaces: list }) : jsonRes(404, 'nope'))).impl)
+    await screen.findByText('Shared read-only')
+    list = [V, A]
+    act(() => { window.dispatchEvent(new Event('focus')) })
+    await screen.findByText('Team board')
+  })
+
+  it('starts the signed-in view afresh when a different person signs in (no old notice or open workspace)', async () => {
+    let list: unknown[] = [A, V]
+    const { provider, emit } = fakeAuth(session('tok-1'))
+    mount(provider, stubFetch((req) => (req.path === '/api/workspaces' ? jsonRes(200, { workspaces: list }) : jsonRes(404, 'nope'))).impl)
+    fireEvent.click(await screen.findByText('Team board'))
+    await screen.findByLabelText('Add task to To Do')
+    await waitFor(() => expect(FakeWS.instances.length).toBeGreaterThan(0))
+    list = [V]
+    closeLatest(4403)
+    await screen.findByText(/Your access to "Team board" was removed/)
+
+    list = [{ id: '33333333-3333-4333-8333-cccccccccccc', title: 'Carol\'s own', role: 'owner' }]
+    act(() => emit(session('tok-c', 'user-2')))
+    await screen.findByText("Carol's own")
+    expect(screen.queryByText(/was removed/)).toBeNull() // the first person's notice is gone
+  })
+
+  it('does not carry an open workspace over to a different person', async () => {
+    const { provider, emit } = fakeAuth(session('tok-1'))
+    mount(provider, stubFetch(listOK).impl)
+    fireEvent.click(await screen.findByText('Team board'))
+    await screen.findByLabelText('Add task to To Do')
+    act(() => emit(session('tok-c', 'user-2')))
+    await screen.findByText('Shared read-only') // back on the picker, not still inside user-1's workspace
+    expect(screen.queryByLabelText('Add task to To Do')).toBeNull()
+  })
+
   it('leaves the workspace with a clear notice when the owner removes us (4403), and stops offering it', async () => {
     let list: unknown[] = [A, V]
     const { provider } = fakeAuth(session('tok-1'))

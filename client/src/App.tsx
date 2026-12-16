@@ -73,7 +73,8 @@ export default function App({ auth: authProp, relayUrl: relayProp, syncOptions, 
     }
     return <Shell><SignIn auth={auth} onLocal={() => setLocalMode(true)} /></Shell>
   }
-  return <SignedIn auth={auth} session={session} relayUrl={relayUrl} syncOptions={syncOptions} fetchImpl={fetchImpl} />
+  // Keyed by user: switching accounts starts the signed-in view afresh (no open workspace, notice or panel left over).
+  return <SignedIn key={session.userId} auth={auth} session={session} relayUrl={relayUrl} syncOptions={syncOptions} fetchImpl={fetchImpl} />
 }
 
 function SignedIn({ auth, session, relayUrl, syncOptions, fetchImpl }: {
@@ -178,7 +179,7 @@ function SignedIn({ auth, session, relayUrl, syncOptions, fetchImpl }: {
             {notice} <button type="button" className="btn-small" onClick={() => setNotice(null)}>Dismiss</button>
           </p>
         )}
-        <WorkspacePicker api={api} userId={session.userId} onOpen={setOpen} onSessionExpired={onSessionExpired} />
+        <WorkspacePicker api={api} userId={session.userId} token={session.accessToken} onOpen={setOpen} onSessionExpired={onSessionExpired} />
       </Shell>
     )
   }
@@ -202,6 +203,7 @@ function SignedIn({ auth, session, relayUrl, syncOptions, fetchImpl }: {
           api={api}
           workspaceId={open.id}
           userId={session.userId}
+          email={session.email}
           role={open.role}
           onClose={() => setSharing(false)}
           onSessionExpired={onSessionExpired}

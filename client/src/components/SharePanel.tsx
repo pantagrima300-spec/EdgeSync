@@ -12,6 +12,8 @@ interface Props {
   api: WorkspaceApi
   workspaceId: string
   userId: string
+  /** The signed-in person's own email, shown on their own row (the owner's row has no email stored). */
+  email?: string | null
   /** The caller's role: only an owner can change anything. */
   role: Role
   onClose: () => void
@@ -22,17 +24,20 @@ interface Props {
 
 type Assignable = Invite['role']
 const short = (id: string) => `${id.slice(0, 8)}…`
-const initial = (m: { email: string | null; userId: string }) => (m.email ?? m.userId).charAt(0).toUpperCase()
 // Someone can claim an invite (or be removed) while this panel is open, so the list is re-read now and then.
 const REFRESH_MS = 5000
 
-export function SharePanel({ api, workspaceId, userId, role, onClose, onSessionExpired, refreshMs = REFRESH_MS }: Props) {
+export function SharePanel({ api, workspaceId, userId, email: selfEmail = null, role, onClose, onSessionExpired, refreshMs = REFRESH_MS }: Props) {
   const isOwner = role === 'owner'
+  // A member's name: their email if the relay knows it; for the signed-in person, their own session email.
+  const nameOf = (m: { email: string | null; userId: string }) => m.email ?? (m.userId === userId ? selfEmail : null) ?? short(m.userId)
   const [people, setPeople] = useState<People | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [email, setEmail] = useState('')
   const [inviteRole, setInviteRole] = useState<Assignable>('editor')
   const [busy, setBusy] = useState(false)
+  // Removing someone ends their connection at once, so it takes two clicks: the first only asks.
+  const [confirming, setConfirming] = useState<string | null>(null)
 
   const fail = useCallback(
     (err: unknown, fallback: string) => {
@@ -83,6 +88,7 @@ export function SharePanel({ api, workspaceId, userId, role, onClose, onSessionE
   const act = async (fn: () => Promise<void>, fallback: string) => {
     if (busy) return
     setBusy(true)
+    setConfirming(null)
     try {
       await fn()
       await reload()
@@ -116,15 +122,15 @@ export function SharePanel({ api, workspaceId, userId, role, onClose, onSessionE
           <ul className="share-list" aria-label="Members">
             {people.members.map((m) => (
               <li key={m.userId} className="share-row">
-                <span className="avatar" aria-hidden="true">{initial(m)}</span>
+                <span className="avatar" aria-hidden="true">{nameOf(m).charAt(0).toUpperCase()}</span>
                 <span className="share-who">
-                  {m.email ?? short(m.userId)}
+                  {nameOf(m)}
                   {m.userId === userId && <span className="muted"> (you)</span>}
                 </span>
                 {isOwner && m.role !== 'owner' ? (
                   <>
                     <select
-                      aria-label={`Role of ${m.email ?? short(m.userId)}`}
+                      aria-label={`Role of ${nameOf(m)}`}
                       value={m.role}
                       disabled={busy}
                       onChange={(e) => void act(() => api.setRole(workspaceId, m.userId, e.target.value as Assignable), 'Could not change the role.')}
@@ -132,14 +138,25 @@ export function SharePanel({ api, workspaceId, userId, role, onClose, onSessionE
                       <option value="editor">Editor</option>
                       <option value="viewer">Viewer (read only)</option>
                     </select>
-                    <button
-                      type="button"
-                      className="btn-small"
-                      disabled={busy}
-                      onClick={() => void act(() => api.removeMember(workspaceId, m.userId), 'Could not remove the member.')}
-                    >
-                      Remove
-                    </button>
+                    {confirming === m.userId ? (
+                      <span className="share-confirm" role="group" aria-label={`Confirm removing ${nameOf(m)}`} onKeyDown={(e) => { if (e.key === 'Escape') setConfirming(null) }}>
+                        <span className="muted">Remove them?</span>
+                        <button
+                          type="button"
+                          className="btn-small btn-danger"
+                          disabled={busy}
+                          autoFocus
+                          onClick={() => void act(() => api.removeMember(workspaceId, m.userId), 'Could not remove the member.')}
+                        >
+                          Yes, remove
+                        </button>
+                        <button type="button" className="btn-small" onClick={() => setConfirming(null)}>Cancel</button>
+                      </span>
+                    ) : (
+                      <button type="button" className="btn-small" disabled={busy} onClick={() => setConfirming(m.userId)}>
+                        Remove
+                      </button>
+                    )}
                   </>
                 ) : (
                   <span className="muted">{m.role}</span>

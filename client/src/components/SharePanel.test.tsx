@@ -82,6 +82,7 @@ describe('SharePanel', () => {
     fireEvent.change(select, { target: { value: 'viewer' } })
     await waitFor(() => expect(api.setRole).toHaveBeenCalledWith('w1', 'u-ed-0001', 'viewer'))
     fireEvent.click(within(screen.getByRole('list', { name: 'Members' })).getAllByRole('button', { name: 'Remove' })[0])
+    fireEvent.click(await screen.findByRole('button', { name: 'Yes, remove' }))
     await waitFor(() => expect(api.removeMember).toHaveBeenCalledWith('w1', 'u-ed-0001'))
     fireEvent.click(screen.getByRole('button', { name: 'Withdraw' }))
     await waitFor(() => expect(api.withdrawInvite).toHaveBeenCalledWith('w1', 'pending@example.test'))
@@ -145,6 +146,7 @@ describe('SharePanel', () => {
     const { unmount } = render(<SharePanel api={fakeApi({ people, removeMember })} workspaceId="w1" userId="u-owner" role="owner" onClose={vi.fn()} onSessionExpired={vi.fn()} refreshMs={20} />)
     const members = within(await screen.findByRole('list', { name: 'Members' }))
     fireEvent.click(members.getAllByRole('button', { name: 'Remove' })[0])
+    fireEvent.click(await screen.findByRole('button', { name: 'Yes, remove' }))
     await waitFor(() => expect(removeMember).toHaveBeenCalled())
     const during = people.mock.calls.length
     await new Promise((r) => setTimeout(r, 120))
@@ -162,6 +164,65 @@ describe('SharePanel', () => {
     await screen.findByRole('button', { name: 'Invite' })
     expect(document.body.textContent).not.toMatch(/next restarts|not instantly/)
     expect(document.body.textContent).toMatch(/ends their open connection within a few seconds/)
+  })
+
+  it('asks before removing someone: one click only asks, Cancel and Escape back out, a second click removes', async () => {
+    const { api } = setup('owner')
+    const rows = () => within(screen.getByRole('list', { name: 'Members' }))
+    await screen.findByRole('list', { name: 'Members' })
+
+    fireEvent.click(rows().getAllByRole('button', { name: 'Remove' })[0])
+    expect(screen.getByText('Remove them?')).toBeTruthy()
+    expect(api.removeMember).not.toHaveBeenCalled() // the first click only asks
+
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+    expect(screen.queryByText('Remove them?')).toBeNull()
+    expect(rows().getAllByRole('button', { name: 'Remove' })).toHaveLength(2) // back to normal
+
+    fireEvent.click(rows().getAllByRole('button', { name: 'Remove' })[0])
+    fireEvent.keyDown(screen.getByRole('group', { name: /Confirm removing/ }), { key: 'Escape' })
+    expect(screen.queryByText('Remove them?')).toBeNull()
+    expect(api.removeMember).not.toHaveBeenCalled()
+
+    fireEvent.click(rows().getAllByRole('button', { name: 'Remove' })[1])
+    expect(screen.getByRole('group', { name: 'Confirm removing u-no-ema…' })).toBeTruthy() // names who is being removed
+    fireEvent.click(screen.getByRole('button', { name: 'Yes, remove' }))
+    await waitFor(() => expect(api.removeMember).toHaveBeenCalledWith('w1', 'u-no-email'))
+    expect(api.removeMember).toHaveBeenCalledTimes(1)
+    await waitFor(() => expect(screen.queryByText('Remove them?')).toBeNull())
+  })
+
+  it('asks about one person at a time', async () => {
+    setup('owner')
+    const rows = within(await screen.findByRole('list', { name: 'Members' }))
+    fireEvent.click(rows.getAllByRole('button', { name: 'Remove' })[0])
+    fireEvent.click(rows.getAllByRole('button', { name: 'Remove' })[0]) // the other person's Remove (the first is now the confirm group)
+    expect(screen.getAllByText('Remove them?')).toHaveLength(1)
+  })
+
+  it('shows the signed-in person their own email on their own row (the owner row has none), not other people\'s', async () => {
+    const people = vi.fn().mockResolvedValue({
+      members: [
+        { userId: 'u-owner', email: null, role: 'owner' },
+        { userId: 'u-ed-0001', email: null, role: 'editor' },
+      ],
+      invites: [],
+    })
+    render(<SharePanel api={fakeApi({ people })} workspaceId="w1" userId="u-owner" email="me@example.test" role="owner" onClose={vi.fn()} onSessionExpired={vi.fn()} />)
+    const members = within(await screen.findByRole('list', { name: 'Members' }))
+    expect(members.getByText('me@example.test')).toBeTruthy()
+    expect(members.getByText('(you)')).toBeTruthy()
+    expect(members.getByText('u-ed-000…')).toBeTruthy() // someone else with no email stays a short id
+    expect(members.getByLabelText('Role of u-ed-000…')).toBeTruthy()
+  })
+
+  it('prefers the relay\'s email over the session email, and falls back to the short id without either', async () => {
+    const people = vi.fn().mockResolvedValue({ members: [{ userId: 'u-owner', email: 'stored@example.test', role: 'owner' }], invites: [] })
+    const { unmount } = render(<SharePanel api={fakeApi({ people })} workspaceId="w1" userId="u-owner" email="me@example.test" role="owner" onClose={vi.fn()} onSessionExpired={vi.fn()} />)
+    expect(await screen.findByText('stored@example.test')).toBeTruthy()
+    unmount()
+    render(<SharePanel api={fakeApi({ people: vi.fn().mockResolvedValue({ members: [{ userId: 'u-owner', email: null, role: 'owner' }], invites: [] }) })} workspaceId="w1" userId="u-owner" email={null} role="owner" onClose={vi.fn()} onSessionExpired={vi.fn()} />)
+    expect(await screen.findByText('u-owner…')).toBeTruthy()
   })
 
   it('closes', async () => {

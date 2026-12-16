@@ -157,11 +157,14 @@ ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
 .share h2, .share h3 { margin: 0; font-size: 1rem; }
 .share h3 { font-size: 0.85rem; color: var(--muted); text-transform: uppercase; letter-spacing: 0.06em; }
 .share-list { list-style: none; padding: 0; margin: 0; display: flex; flex-direction: column; gap: 8px; }
-.share-row { display: flex; align-items: center; gap: 10px; }
-.share-who { flex: 1; overflow-wrap: anywhere; }
+.share-row { display: flex; align-items: center; gap: 6px 10px; flex-wrap: wrap; }
+.share-who { flex: 1 1 12rem; min-width: 0; overflow-wrap: anywhere; }
 .avatar { flex: none; width: 24px; height: 24px; border-radius: 50%; display: inline-grid; place-items: center; font-size: 12px; font-weight: 600; background: color-mix(in srgb, var(--accent) 22%, var(--surface)); color: var(--text); border: 1px solid color-mix(in srgb, var(--accent) 55%, var(--border)); }
 .share-form { display: flex; flex-wrap: wrap; gap: 10px; align-items: end; }
 .share-form label { display: flex; flex-direction: column; font-size: 0.8rem; gap: 3px; color: var(--muted); }
+.share-confirm { display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap; justify-content: flex-end; }
+.btn-danger { border-color: var(--bad); color: var(--bad); }
+.btn-danger:hover:not(:disabled) { background: color-mix(in srgb, var(--bad) 14%, transparent); }
 .callout { display: flex; gap: 8px; align-items: flex-start; margin: 0; padding: 8px 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface-2); color: var(--muted); font-size: 0.85rem; }
 .callout::before { content: 'i'; flex: none; width: 16px; height: 16px; margin-top: 1px; border-radius: 50%; border: 1px solid var(--muted); display: inline-grid; place-items: center; font: italic 600 11px/1 Georgia, serif; }
 
