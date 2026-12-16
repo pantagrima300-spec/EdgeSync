@@ -1,0 +1,20 @@
+# TLS front door for EdgeSync (used by compose.prod.yaml). Caddy gets and renews a certificate for {$DOMAIN}
+# automatically (Let's Encrypt for a public name; its own local CA for "localhost").
+# Routing: relay paths go to the Go relay, everything else to the static web app. WebSocket upgrades on /ws pass
+# through reverse_proxy without extra configuration.
+{$DOMAIN} {
+	encode zstd gzip
+
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		-Server
+	}
+
+	@relay path /api/* /healthz /ws /ws/*
+	handle @relay {
+		reverse_proxy relay:8080
+	}
+	handle {
+		reverse_proxy web:8080
+	}
+}
