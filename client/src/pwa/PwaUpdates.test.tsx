@@ -10,6 +10,7 @@ let host: HTMLElement | null = null
 afterEach(() => {
   vi.unstubAllEnvs()
   delete (window as any).__TAURI_INTERNALS__
+  delete (window as any).Capacitor
   act(() => root?.unmount())
   host?.remove()
 })
@@ -59,6 +60,14 @@ describe('PwaUpdates', () => {
     it('does not register inside the Tauri desktop shell, even in production', () => {
       vi.stubEnv('PROD', true)
       ;(window as any).__TAURI_INTERNALS__ = {}
+      const register = vi.fn(async () => {})
+      mount(<PwaUpdates register={register} />)
+      expect(register).not.toHaveBeenCalled()
+    })
+
+    it('does not register inside the Android (Capacitor) shell, even in production', () => {
+      vi.stubEnv('PROD', true)
+      ;(window as any).Capacitor = { isNativePlatform: () => true }
       const register = vi.fn(async () => {})
       mount(<PwaUpdates register={register} />)
       expect(register).not.toHaveBeenCalled()

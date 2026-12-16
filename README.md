@@ -41,6 +41,8 @@ Putting it on a public HTTPS address: see [docs/deployment.md](docs/deployment.m
 A Windows desktop build (Tauri) is described in [docs/desktop.md](docs/desktop.md).
 
 Phone layout, share-to-EdgeSync and the reconnect merge summary: [docs/mobile.md](docs/mobile.md).
+
+An Android debug APK (Capacitor) is described in [docs/android.md](docs/android.md).
 To also sync two tabs, run the relay in another terminal (in-memory, no database, loopback only):
 
 ```powershell
