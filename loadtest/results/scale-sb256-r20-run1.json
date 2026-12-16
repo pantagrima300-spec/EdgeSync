@@ -1,0 +1,118 @@
+{
+  "params": {
+    "label": "scale-sb256-r20-run1",
+    "url": "ws://127.0.0.1:18084",
+    "rooms": 1000,
+    "peers_per_room": 5,
+    "writers_per_room": 2,
+    "rate_per_writer_per_s": 20,
+    "payload_bytes": 100,
+    "warmup_ns": 3000000000,
+    "window_ns": 10000000000,
+    "connect_concurrency": 64,
+    "stalled_peers_in_room0": 0,
+    "storm_at_ns": 0,
+    "storm_fraction": 0.5,
+    "health_url": "http://127.0.0.1:18084/healthz",
+    "floor": false
+  },
+  "generator_machine": {
+    "OS": "windows",
+    "Arch": "amd64",
+    "NumCPU": 16,
+    "GoVersion": "go1.27.1"
+  },
+  "peers": {
+    "target": 5000,
+    "connected": 5000,
+    "connect_failed": 0,
+    "connect_to_first_frame_ms": {
+      "count": 5000,
+      "mean": 537.758,
+      "p50": 513.469,
+      "p90": 987.006,
+      "p95": 1047.418,
+      "p99": 1111.529,
+      "max": 1103.716
+    },
+    "unexpected_disconnects": {
+      "other: failed to read: use of closed network connection": 1
+    }
+  },
+  "window_seconds": 10.0043301,
+  "updates_sent_in_window": 400204,
+  "deliveries_expected": 1600816,
+  "deliveries_received": 1600814,
+  "delivery_ratio": 1,
+  "updates_sent_per_s": 40003.1,
+  "deliveries_per_s": 160012.1,
+  "latency_ms": {
+    "count": 1600814,
+    "mean": 109.744,
+    "p50": 76.718,
+    "p90": 251.714,
+    "p95": 338.774,
+    "p99": 555.795,
+    "max": 1623.774
+  },
+  "negative_latency_samples": 0,
+  "write_errors": 4,
+  "writer_ticks_skipped_no_connection": 0,
+  "join_replay_not_counted": {
+    "frames": 0,
+    "bytes": 0
+  },
+  "relay_healthz": {
+    "before": {
+      "compaction_requests": 0,
+      "compactions": 0,
+      "duplicates": 0,
+      "frames_in": 0,
+      "frames_out": 0,
+      "kicks": 0,
+      "peers": 0,
+      "pending_updates": 0,
+      "persist_dropped": 0,
+      "persist_errors": 0,
+      "persisted_updates": 0,
+      "rejected": 0,
+      "revoked_connections": 0,
+      "rooms": 0,
+      "viewer_writes_dropped": 0
+    },
+    "after": {
+      "compaction_requests": 0,
+      "compactions": 0,
+      "duplicates": 0,
+      "frames_in": 520541,
+      "frames_out": 2092164,
+      "kicks": 0,
+      "peers": 4999,
+      "pending_updates": 0,
+      "persist_dropped": 0,
+      "persist_errors": 0,
+      "persisted_updates": 0,
+      "rejected": 0,
+      "revoked_connections": 0,
+      "rooms": 1000,
+      "viewer_writes_dropped": 0
+    },
+    "delta": {
+      "compaction_requests": 0,
+      "compactions": 0,
+      "duplicates": 0,
+      "frames_in": 520541,
+      "frames_out": 2092164,
+      "kicks": 0,
+      "peers": 4999,
+      "pending_updates": 0,
+      "persist_dropped": 0,
+      "persist_errors": 0,
+      "persisted_updates": 0,
+      "rejected": 0,
+      "revoked_connections": 0,
+      "rooms": 1000,
+      "viewer_writes_dropped": 0
+    }
+  }
+}

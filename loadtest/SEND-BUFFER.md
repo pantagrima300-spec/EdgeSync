@@ -47,8 +47,8 @@ was removed, not that the close code was 1013.
   writer, which no human reaches but a script, a paste-in or a bulk import could.
 - Buffer 32 and below fail that burst clearly. **64 is the smallest tested size with no consistent failure, but it
   is not clean:** 2 kicks in 1 of 3 runs means its margin is thin, not that it is safe.
-- The burst test used 100 peers, not 5000. A relay at 5000 loaded peers runs GC more and shares CPU with the
-  generator, which could trigger kicks at lower rates. **That combination was not tested.** 128 was not tested either.
+  (Buffer 128 and the 5000-peer case were added afterwards; see the follow-up below.)
+- The first burst test used 100 peers, not 5000; the follow-up below repeats it at 5000.
 - Kicked clients are not lost data: the client reconnects and re-syncs (CRDT), so a false kick costs a reconnect and
   a replay, not content. I did not measure how long that takes at scale.
 - One machine, small payloads (100 B), Windows, no database.
@@ -57,5 +57,40 @@ was removed, not that the close code was 1013.
 
 - Saving at 64: ~4.6 KB/peer, ~23 MB per 5000 peers (7-10% of the working set). Real, but modest.
 - Risk at 64: occasional false kicks under an extreme burst; untested at scale.
-- If adopting, I would test 128 and a loaded 5000-peer run with bursts before changing the default; I did not change it.
+- The follow-up below tested 128 and 5000 peers. I still did not change the default.
 - Larger savings are elsewhere (goroutine stacks, ~164 MB), see candidate 2 in MEMORY.md.
+
+## Follow-up: buffer 128, and the burst at 5000 peers
+
+Added after the first round (same scripts; `scripts/sendbuffer-burst.ps1 -Rooms 1000 -Prefix scale -SkipStall`).
+
+**Memory, buffer 128 (5000 peers, 3 runs):** live heap 110.6 MB idle / 176.8 MB loaded, i.e. **3.3 KB/peer saved**
+(3.2 loaded) versus 4.6 at buffer 64. Working set: 284.7 MB idle (-14.5 MB, -5%), 472.0 MB loaded (-37 MB, -7%).
+
+**Small burst (100 peers, 1000 updates/s per writer, ~40k/s total):** buffer 128 gave **0, 0, 0 kicks and 100%
+delivery**, where 64 gave 0, 2, 0. At 50/s and 200/s it was clean too, as were all sizes.
+
+**Burst at scale (1000 rooms x 5 peers = 5000 peers, 2 writers per room, 3 runs each, aggregate 20k and 40k updates/s):**
+**0 kicks and 100% delivery for 256, 128 and 64 at both rates.** Per-run p99 latency at 20 /s per writer (40k
+updates/s in, ~160k deliveries/s out, generator on the same laptop) was very noisy:
+
+| buffer | p99 latency per run (ms) |
+|---|---|
+| 256 | 556, 1112, 80 |
+| 128 | 614, 578, 257 |
+| 64 | 126, 95, 65 |
+
+What I can and cannot say from that:
+- At this load the machine is saturated, so the latency figures are dominated by queueing and scheduling, and runs
+  of the same setting differ by up to 14x. A shallower queue plausibly bounds the tail (64 was lowest in all three
+  runs), but 3 runs do not establish it, and it was not the question asked.
+- No kicks at 64 here, versus 2 in one small-burst run, shows that the kick behaviour depends on the shape of the
+  burst (a few rooms hammered at 1000/s vs. many rooms at 20/s), not only on peer count. Neither shape resembles
+  real editing; a real workload could differ either way.
+- Still untested: bursts concentrated in a few rooms *while* 5000 peers are connected, payloads above 100 B,
+  other hardware, a database-backed relay.
+
+**Revised reading:** 128 is the more conservative choice (no kicks in 9 burst runs at 100 peers and 18 at 5000
+peers) and keeps ~70% of the 64 saving (3.3 of 4.6 KB/peer); 64 saves more but showed the only false kicks among
+the sizes at or above 64. The absolute gain either way is 15-23 MB per 5000 peers. Whether that is worth changing
+a default is the owner's call; nothing has been changed.

@@ -14,7 +14,11 @@ param(
     [int[]]$Buffers = @(256, 64, 32, 16),
     [int[]]$Rates = @(50, 200, 1000),
     [int]$Runs = 3,
-    [int]$Port = 18083
+    [int]$Port = 18083,
+    [int]$Rooms = 20,            # 1000 x 5 peers = the 5000-peer scale test
+    [int]$Writers = 2,
+    [string]$Prefix = 'burst',   # result file prefix
+    [switch]$SkipStall
 )
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
@@ -30,7 +34,7 @@ function Invoke-One($sb, $rate, $stall, $tag) {
     try {
         for ($i = 0; $i -lt 40; $i++) { try { Invoke-RestMethod "http://127.0.0.1:$Port/healthz" -TimeoutSec 2 | Out-Null; break } catch { Start-Sleep -Milliseconds 300 } }
         $out = "$work\$tag.gen.json"
-        $a = @('-label', $tag, '-url', "ws://127.0.0.1:$Port", '-rooms', 20, '-peers-per-room', 5, '-writers-per-room', 2, '-rate', $rate,
+        $a = @('-label', $tag, '-url', "ws://127.0.0.1:$Port", '-rooms', $Rooms, '-peers-per-room', 5, '-writers-per-room', $Writers, '-rate', $rate,
                '-warmup', '3s', '-duration', '10s', '-health', "http://127.0.0.1:$Port/healthz", '-out', $out)
         if ($stall) { $a += @('-stall', 1) }
         $g = Start-Process -FilePath "$work\loadtest.exe" -ArgumentList $a -PassThru -NoNewWindow -Wait `
@@ -48,18 +52,18 @@ $rows = @()
 foreach ($sb in $Buffers) {
     foreach ($rate in $Rates) {
         foreach ($k in 1..$Runs) {
-            $tag = "burst-sb$sb-r$rate-run$k"
+            $tag = "$Prefix-sb$sb-r$rate-run$k"
             $j = Invoke-One $sb $rate $false $tag
             Copy-Item "$work\$tag.gen.json" "$results\$tag.json" -Force
             $rows += [pscustomobject]@{ buffer = $sb; rate = $rate; stall = $false; run = $k; file = "$tag.json" }
             "$tag done"
         }
     }
-    foreach ($k in 1..$Runs) {
-        $tag = "burst-sb$sb-stall-run$k"
+    if (-not $SkipStall) { foreach ($k in 1..$Runs) {
+        $tag = "$Prefix-sb$sb-stall-run$k"
         $null = Invoke-One $sb 200 $true $tag
         Copy-Item "$work\$tag.gen.json" "$results\$tag.json" -Force
         "$tag done"
-    }
+    } }
 }
 "DONE"

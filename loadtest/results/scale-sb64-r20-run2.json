@@ -1,0 +1,116 @@
+{
+  "params": {
+    "label": "scale-sb64-r20-run2",
+    "url": "ws://127.0.0.1:18084",
+    "rooms": 1000,
+    "peers_per_room": 5,
+    "writers_per_room": 2,
+    "rate_per_writer_per_s": 20,
+    "payload_bytes": 100,
+    "warmup_ns": 3000000000,
+    "window_ns": 10000000000,
+    "connect_concurrency": 64,
+    "stalled_peers_in_room0": 0,
+    "storm_at_ns": 0,
+    "storm_fraction": 0.5,
+    "health_url": "http://127.0.0.1:18084/healthz",
+    "floor": false
+  },
+  "generator_machine": {
+    "OS": "windows",
+    "Arch": "amd64",
+    "NumCPU": 16,
+    "GoVersion": "go1.27.1"
+  },
+  "peers": {
+    "target": 5000,
+    "connected": 5000,
+    "connect_failed": 0,
+    "connect_to_first_frame_ms": {
+      "count": 5000,
+      "mean": 498.838,
+      "p50": 503.401,
+      "p90": 876.433,
+      "p95": 930.078,
+      "p99": 967.653,
+      "max": 973.823
+    },
+    "unexpected_disconnects": {}
+  },
+  "window_seconds": 10.0319579,
+  "updates_sent_in_window": 401305,
+  "deliveries_expected": 1605220,
+  "deliveries_received": 1605220,
+  "delivery_ratio": 1,
+  "updates_sent_per_s": 40002.7,
+  "deliveries_per_s": 160010.6,
+  "latency_ms": {
+    "count": 1605220,
+    "mean": 12.722,
+    "p50": 4.344,
+    "p90": 33.396,
+    "p95": 51.629,
+    "p99": 95.389,
+    "max": 231.908
+  },
+  "negative_latency_samples": 0,
+  "write_errors": 1,
+  "writer_ticks_skipped_no_connection": 0,
+  "join_replay_not_counted": {
+    "frames": 0,
+    "bytes": 0
+  },
+  "relay_healthz": {
+    "before": {
+      "compaction_requests": 0,
+      "compactions": 0,
+      "duplicates": 0,
+      "frames_in": 0,
+      "frames_out": 0,
+      "kicks": 0,
+      "peers": 0,
+      "pending_updates": 0,
+      "persist_dropped": 0,
+      "persist_errors": 0,
+      "persisted_updates": 0,
+      "rejected": 0,
+      "revoked_connections": 0,
+      "rooms": 0,
+      "viewer_writes_dropped": 0
+    },
+    "after": {
+      "compaction_requests": 0,
+      "compactions": 0,
+      "duplicates": 0,
+      "frames_in": 521447,
+      "frames_out": 2095788,
+      "kicks": 0,
+      "peers": 5000,
+      "pending_updates": 0,
+      "persist_dropped": 0,
+      "persist_errors": 0,
+      "persisted_updates": 0,
+      "rejected": 0,
+      "revoked_connections": 0,
+      "rooms": 1000,
+      "viewer_writes_dropped": 0
+    },
+    "delta": {
+      "compaction_requests": 0,
+      "compactions": 0,
+      "duplicates": 0,
+      "frames_in": 521447,
+      "frames_out": 2095788,
+      "kicks": 0,
+      "peers": 5000,
+      "pending_updates": 0,
+      "persist_dropped": 0,
+      "persist_errors": 0,
+      "persisted_updates": 0,
+      "rejected": 0,
+      "revoked_connections": 0,
+      "rooms": 1000,
+      "viewer_writes_dropped": 0
+    }
+  }
+}
