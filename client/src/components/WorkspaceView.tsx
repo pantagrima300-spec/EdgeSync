@@ -4,6 +4,7 @@ import { useIsHydrated, useWorkspace } from '../store/useWorkspace.ts'
 import { KanbanBoard } from './KanbanBoard.tsx'
 import { NoteEditor } from './NoteEditor.tsx'
 import { StatusBar } from './StatusBar.tsx'
+import { ThemeSwitcher } from './ThemeSwitcher.tsx'
 
 interface Props {
   workspaceId: string
@@ -32,7 +33,7 @@ export function WorkspaceView({ workspaceId, sync, token = null, readOnly = fals
           {leading}
         </div>
         <StatusBar handle={handle} workspaceId={workspaceId} readOnly={readOnly} />
-        {trailing && <div className="topbar-right">{trailing}</div>}
+        <div className="topbar-right"><ThemeSwitcher />{trailing}</div>
       </header>
       {panel}
       {handle && hydrated ? (

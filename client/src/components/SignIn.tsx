@@ -46,7 +46,7 @@ export function SignIn({ auth, onLocal }: Props) {
             onChange={(e) => setPassword(e.target.value)} />
         </label>
         {error && <p className="form-error" role="alert">{error}</p>}
-        <button type="submit" disabled={busy}>{busy ? 'Signing in…' : 'Sign in'}</button>
+        <button type="submit" className="btn-primary" disabled={busy}>{busy ? 'Signing in…' : 'Sign in'}</button>
       </form>
       <button type="button" className="btn-small" onClick={onLocal}>
         Continue without signing in (this device only)

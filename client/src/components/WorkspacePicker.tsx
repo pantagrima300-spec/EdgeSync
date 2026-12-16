@@ -122,7 +122,7 @@ export function WorkspacePicker({ api, userId, onOpen, onSessionExpired }: Props
           disabled={creating}
           onChange={(e) => setTitle(e.target.value)}
         />
-        <button type="submit" disabled={creating || title.trim() === ''}>Create</button>
+        <button type="submit" className="btn-primary" disabled={creating || title.trim() === ''}>Create</button>
         {createError && <p className="form-error" role="alert">{createError}</p>}
       </form>
     </main>

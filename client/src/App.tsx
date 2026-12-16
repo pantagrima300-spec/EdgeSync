@@ -11,6 +11,7 @@ import { authFromEnv } from './auth/config.ts'
 import type { AuthProvider, Session } from './auth/provider.ts'
 import { useSession } from './auth/useSession.ts'
 import { SharePanel } from './components/SharePanel.tsx'
+import { ThemeSwitcher } from './components/ThemeSwitcher.tsx'
 import { SignIn } from './components/SignIn.tsx'
 import { WorkspacePicker } from './components/WorkspacePicker.tsx'
 import { WorkspaceView } from './components/WorkspaceView.tsx'
@@ -44,7 +45,7 @@ function Shell({ children, trailing }: { children: ReactNode; trailing?: ReactNo
     <div className="app">
       <header className="topbar">
         <div className="topbar-left"><h1>EdgeSync</h1></div>
-        {trailing && <div className="topbar-right">{trailing}</div>}
+        <div className="topbar-right"><ThemeSwitcher />{trailing}</div>
       </header>
       {children}
     </div>

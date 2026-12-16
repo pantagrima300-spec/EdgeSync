@@ -22,6 +22,7 @@ interface Props {
 
 type Assignable = Invite['role']
 const short = (id: string) => `${id.slice(0, 8)}…`
+const initial = (m: { email: string | null; userId: string }) => (m.email ?? m.userId).charAt(0).toUpperCase()
 // Someone can claim an invite (or be removed) while this panel is open, so the list is re-read now and then.
 const REFRESH_MS = 5000
 
@@ -105,7 +106,7 @@ export function SharePanel({ api, workspaceId, userId, role, onClose, onSessionE
   return (
     <section className="share" role="dialog" aria-label="People with access">
       <div className="share-head">
-        <h2>People with access</h2>
+        <h2>People with access{people && <span className="count"> ({people.members.length})</span>}</h2>
         <button type="button" className="btn-small" onClick={onClose}>Close</button>
       </div>
       {error && <p className="form-error" role="alert">{error}</p>}
@@ -115,6 +116,7 @@ export function SharePanel({ api, workspaceId, userId, role, onClose, onSessionE
           <ul className="share-list" aria-label="Members">
             {people.members.map((m) => (
               <li key={m.userId} className="share-row">
+                <span className="avatar" aria-hidden="true">{initial(m)}</span>
                 <span className="share-who">
                   {m.email ?? short(m.userId)}
                   {m.userId === userId && <span className="muted"> (you)</span>}
@@ -154,6 +156,7 @@ export function SharePanel({ api, workspaceId, userId, role, onClose, onSessionE
                 <ul className="share-list" aria-label="Pending invites">
                   {people.invites.map((i) => (
                     <li key={i.email} className="share-row">
+                      <span className="avatar" aria-hidden="true">{i.email.charAt(0).toUpperCase()}</span>
                       <span className="share-who">{i.email}</span>
                       <span className="muted">{i.role}</span>
                       <button
@@ -180,12 +183,12 @@ export function SharePanel({ api, workspaceId, userId, role, onClose, onSessionE
                     <option value="viewer">Viewer (read only)</option>
                   </select>
                 </label>
-                <button type="submit" disabled={busy || !email.trim()}>Invite</button>
+                <button type="submit" className="btn-primary" disabled={busy || !email.trim()}>Invite</button>
               </form>
-              <p className="muted">
-                No email is sent. Tell them to sign in with this address; the invite applies when they do. Removing someone or
+              <p className="callout">
+                <span>No email is sent. Tell them to sign in with this address; the invite applies when they do. Removing someone or
                 changing their role ends their open connection within a few seconds while the relay is running. They keep
-                any copy already on their device.
+                any copy already on their device.</span>
               </p>
             </>
           )}

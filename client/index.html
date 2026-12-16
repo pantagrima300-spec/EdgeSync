@@ -5,6 +5,17 @@
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>EdgeSync</title>
+    <script>
+      // Sets the theme before the first paint (same rule as resolveTheme in src/theme.ts; theme.test.ts checks it).
+      ;(function () {
+        var c = 'system'
+        try { c = localStorage.getItem('edgesync.theme') || 'system' } catch (e) {}
+        if (c !== 'light' && c !== 'dark' && c !== 'neon') c = 'system'
+        var dark = !!(window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches)
+        document.documentElement.dataset.theme = c === 'system' ? (dark ? 'dark' : 'light') : c
+        document.documentElement.dataset.themeChoice = c
+      })()
+    </script>
   </head>
   <body>
     <div id="root"></div>
