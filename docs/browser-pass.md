@@ -28,13 +28,16 @@ engine.** Nothing here is a security audit.
 **Timing is not measured.** For 5a/5b I observed the effect on the next check after the click (a few seconds). The
 "within about 3 s" figure comes from the automated e2e tests, not from this pass.
 
-## Findings (nothing fixed yet)
+## Findings (1 and 2 fixed afterwards; 3-6 open)
 
-1. **Stale text, contradicts M6b.** The People panel still says "Removing someone takes effect when their connection
+1. **FIXED. Stale text, contradicts M6b.** The People panel still says "Removing someone takes effect when their connection
    next restarts, not instantly." Removal now closes the connection within seconds (check 5b). Wrong text, one string
-   in `SharePanel.tsx` (and any test that asserts it).
-2. **People panel does not refresh while open.** After Bob claimed the invite, the owner's open panel still listed him
+   in `SharePanel.tsx`. The panel now says removal or a role change "ends their open connection within a few seconds
+   while the relay is running" and that they keep any copy already on their device.
+2. **FIXED. People panel does not refresh while open.** After Bob claimed the invite, the owner's open panel still listed him
    under "Pending invites" until I closed and reopened it. The status bar already said "1 other here".
+   The panel now re-reads the list every 5 s while open (paused while the tab is hidden or an action is running; a
+   failed refresh keeps the list and shows no error; an expired session is handed to the app).
 3. **No confirmation before Remove.** One click removes a member immediately. It is recoverable (re-invite), but
    anyone who removes someone by a mis-click causes a visible disconnect.
 4. **Workspace list is not refetched when the session changes in place.** After the dev session was swapped from an
@@ -58,3 +61,11 @@ Start Postgres (`.\scripts\dev-db.ps1 start`), create a scratch database, run th
 `VITE_RELAY_URL=ws://127.0.0.1:<port>/ws VITE_DEV_FAKE_AUTH=1`, open the two origins, and set
 `localStorage['edgesync.devSession']` to `{accessToken, expiresAt, userId, email}` for each person (HS256 token with
 `aud=authenticated`, the issuer, `email` and `email_verified`). Use throwaway secrets only.
+
+## Re-check after the fixes
+
+Unit tests: 5 new tests in `SharePanel.test.tsx` (client suite 158 passing, e2e 32 passing, typecheck and build clean),
+and 6 mutation checks on the refresh and wording code, all caught. In the real browser, with the owner's panel left
+open, Bob claimed his invite from the other origin and the owner's panel moved him from "Pending invites" to the member
+list (with a role selector) without a close, reopen or reload; the new wording was displayed. The refresh interval was
+not timed in the browser: I looked after the claim and the update had already happened.

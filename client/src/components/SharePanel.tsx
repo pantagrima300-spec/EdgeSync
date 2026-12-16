@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, type FormEvent } from 'react'
+import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 import {
   ApiError,
   SessionExpiredError,
@@ -16,12 +16,16 @@ interface Props {
   role: Role
   onClose: () => void
   onSessionExpired: () => void
+  /** How often the list is refreshed quietly while the panel is open (ms). 0 turns it off. */
+  refreshMs?: number
 }
 
 type Assignable = Invite['role']
 const short = (id: string) => `${id.slice(0, 8)}…`
+// Someone can claim an invite (or be removed) while this panel is open, so the list is re-read now and then.
+const REFRESH_MS = 5000
 
-export function SharePanel({ api, workspaceId, userId, role, onClose, onSessionExpired }: Props) {
+export function SharePanel({ api, workspaceId, userId, role, onClose, onSessionExpired, refreshMs = REFRESH_MS }: Props) {
   const isOwner = role === 'owner'
   const [people, setPeople] = useState<People | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -49,6 +53,31 @@ export function SharePanel({ api, workspaceId, userId, role, onClose, onSessionE
   useEffect(() => {
     void reload()
   }, [reload])
+
+  // Quiet refresh: paused while the tab is hidden or an action is running; a failed poll keeps the list on
+  // screen and shows nothing (the explicit load and every action still report their errors).
+  const busyRef = useRef(false)
+  busyRef.current = busy
+  useEffect(() => {
+    if (refreshMs <= 0) return
+    let stopped = false
+    const id = setInterval(() => {
+      if (document.hidden || busyRef.current) return
+      api.people(workspaceId).then(
+        (next) => {
+          if (stopped || busyRef.current) return
+          setPeople((cur) => (cur && JSON.stringify(cur) === JSON.stringify(next) ? cur : next))
+        },
+        (err: unknown) => {
+          if (!stopped && err instanceof SessionExpiredError) onSessionExpired()
+        },
+      )
+    }, refreshMs)
+    return () => {
+      stopped = true
+      clearInterval(id)
+    }
+  }, [api, workspaceId, refreshMs, onSessionExpired])
 
   const act = async (fn: () => Promise<void>, fallback: string) => {
     if (busy) return
@@ -154,8 +183,9 @@ export function SharePanel({ api, workspaceId, userId, role, onClose, onSessionE
                 <button type="submit" disabled={busy || !email.trim()}>Invite</button>
               </form>
               <p className="muted">
-                No email is sent. Tell them to sign in with this address; the invite applies when they do. Removing someone
-                takes effect when their connection next restarts, not instantly.
+                No email is sent. Tell them to sign in with this address; the invite applies when they do. Removing someone or
+                changing their role ends their open connection within a few seconds while the relay is running. They keep
+                any copy already on their device.
               </p>
             </>
           )}

@@ -108,6 +108,62 @@ describe('SharePanel', () => {
     expect(screen.queryByRole('alert')).toBeNull()
   })
 
+  it('picks up a change made while the panel is open (an invite claimed by someone else) without being reopened', async () => {
+    const claimed: People = {
+      members: [...PEOPLE.members, { userId: 'u-new-0001', email: 'pending@example.test', role: 'viewer' }],
+      invites: [],
+    }
+    const people = vi.fn().mockResolvedValueOnce(PEOPLE).mockResolvedValue(claimed)
+    const api = fakeApi({ people })
+    render(<SharePanel api={api} workspaceId="w1" userId="u-owner" role="owner" onClose={vi.fn()} onSessionExpired={vi.fn()} refreshMs={20} />)
+    expect(await screen.findByText('Pending invites')).toBeTruthy()
+    // the invite was claimed by someone else: the row moves from "pending" to the member list on its own
+    await waitFor(() => expect(within(screen.getByRole('list', { name: 'Members' })).getByText('pending@example.test')).toBeTruthy())
+    expect(screen.queryByRole('list', { name: 'Pending invites' })).toBeNull()
+  })
+
+  it('keeps the list on screen and shows no error when a quiet refresh fails', async () => {
+    const people = vi.fn().mockResolvedValueOnce(PEOPLE).mockRejectedValue(new Error('offline'))
+    render(<SharePanel api={fakeApi({ people })} workspaceId="w1" userId="u-owner" role="owner" onClose={vi.fn()} onSessionExpired={vi.fn()} refreshMs={20} />)
+    await screen.findByText('pending@example.test')
+    await waitFor(() => expect(people.mock.calls.length).toBeGreaterThan(2))
+    expect(screen.getByText('pending@example.test')).toBeTruthy()
+    expect(screen.queryByRole('alert')).toBeNull()
+  })
+
+  it('hands an expired session to the app when a quiet refresh finds it expired', async () => {
+    const people = vi.fn().mockResolvedValueOnce(PEOPLE).mockRejectedValue(new SessionExpiredError())
+    const onSessionExpired = vi.fn()
+    render(<SharePanel api={fakeApi({ people })} workspaceId="w1" userId="u-owner" role="owner" onClose={vi.fn()} onSessionExpired={onSessionExpired} refreshMs={20} />)
+    await waitFor(() => expect(onSessionExpired).toHaveBeenCalled())
+  })
+
+  it('does not refresh while an action is running, and stops refreshing when closed', async () => {
+    let release: () => void = () => {}
+    const removeMember = vi.fn().mockReturnValue(new Promise<void>((res) => (release = res)))
+    const people = vi.fn().mockResolvedValue(PEOPLE)
+    const { unmount } = render(<SharePanel api={fakeApi({ people, removeMember })} workspaceId="w1" userId="u-owner" role="owner" onClose={vi.fn()} onSessionExpired={vi.fn()} refreshMs={20} />)
+    const members = within(await screen.findByRole('list', { name: 'Members' }))
+    fireEvent.click(members.getAllByRole('button', { name: 'Remove' })[0])
+    await waitFor(() => expect(removeMember).toHaveBeenCalled())
+    const during = people.mock.calls.length
+    await new Promise((r) => setTimeout(r, 120))
+    expect(people.mock.calls.length).toBe(during) // paused while the removal is in flight
+    release()
+    await waitFor(() => expect(people.mock.calls.length).toBeGreaterThan(during))
+    unmount()
+    const after = people.mock.calls.length
+    await new Promise((r) => setTimeout(r, 120))
+    expect(people.mock.calls.length).toBe(after) // no timer left behind
+  })
+
+  it('does not claim that removal waits for a reconnect (it ends the open connection)', async () => {
+    setup('owner')
+    await screen.findByRole('button', { name: 'Invite' })
+    expect(document.body.textContent).not.toMatch(/next restarts|not instantly/)
+    expect(document.body.textContent).toMatch(/ends their open connection within a few seconds/)
+  })
+
   it('closes', async () => {
     const { onClose } = setup('owner')
     fireEvent.click(await screen.findByRole('button', { name: 'Close' }))
