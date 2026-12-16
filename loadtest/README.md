@@ -124,3 +124,5 @@ Run on a quiet machine: other load will distort the tail latencies first.
 
 See [MEMORY.md](MEMORY.md): where the relay's memory goes at 1000-10000 peers (idle vs loaded, room size, GC
 settings), measured with the opt-in loopback-only `-pprof-addr` profiler and `scripts/memprofile.ps1`.
+
+See also [SEND-BUFFER.md](SEND-BUFFER.md): A/B of the `-send-buffer` size (memory saved vs false kicks).

@@ -26,6 +26,7 @@ param(
     [int]$Run = 1,
     [string]$Gogc = '',            # '' = Go's default (100)
     [string]$MemLimit = '',        # e.g. 400MiB; '' = none
+    [int]$SendBuffer = 0,          # relay -send-buffer; 0 = relay default (256)
     [switch]$HeapProfile,
     [int]$Port = 18081,
     [int]$PprofPort = 16060
@@ -68,7 +69,7 @@ function Get-Goroutines {
 # GOGC / GOMEMLIMIT reach the relay through its environment only; removed again right after the start.
 if ($Gogc) { $env:GOGC = $Gogc }
 if ($MemLimit) { $env:GOMEMLIMIT = $MemLimit }
-$relay = Start-Process -FilePath "$work\relay.exe" -ArgumentList @('-addr', "127.0.0.1:$Port", '-log-level', 'warn', '-pprof-addr', "127.0.0.1:$PprofPort") `
+$relay = Start-Process -FilePath "$work\relay.exe" -ArgumentList (@('-addr', "127.0.0.1:$Port", '-log-level', 'warn', '-pprof-addr', "127.0.0.1:$PprofPort") + $(if ($SendBuffer -gt 0) { @('-send-buffer', "$SendBuffer") } else { @() })) `
     -PassThru -NoNewWindow -RedirectStandardOutput "$work\$tag.relay.out.log" -RedirectStandardError "$work\$tag.relay.err.log"
 Remove-Item Env:GOGC, Env:GOMEMLIMIT -ErrorAction SilentlyContinue
 $gen = $null
@@ -118,7 +119,7 @@ try {
     $out = [pscustomobject]@{
         label = $Label; run = $Run; peers_expected = $expected; peers_connected = $h.peers; rooms = $h.rooms
         rooms_param = $Rooms; peers_per_room = $PeersPerRoom; writers_per_room = $Writers; rate = $Rate; payload = $Payload
-        gogc = $(if ($Gogc) { $Gogc } else { 'default(100)' }); gomemlimit = $(if ($MemLimit) { $MemLimit } else { 'none' })
+        gogc = $(if ($Gogc) { $Gogc } else { 'default(100)' }); gomemlimit = $(if ($MemLimit) { $MemLimit } else { 'none' }); send_buffer = $(if ($SendBuffer -gt 0) { $SendBuffer } else { 'default(256)' })
         peak_working_set_during_ramp_mb = $peak
         before_gc = $before; after_forced_gc = $afterGc; five_seconds_later = $later
         host = [pscustomobject]@{ cpu = (Get-CimInstance Win32_Processor | Select-Object -First 1).Name; logical_processors = [Environment]::ProcessorCount

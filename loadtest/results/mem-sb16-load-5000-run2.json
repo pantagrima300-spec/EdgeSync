@@ -1,0 +1,89 @@
+{
+    "label":  "sb16-load-5000",
+    "run":  2,
+    "peers_expected":  5000,
+    "peers_connected":  5000,
+    "rooms":  1000,
+    "rooms_param":  1000,
+    "peers_per_room":  5,
+    "writers_per_room":  1,
+    "rate":  10,
+    "payload":  100,
+    "gogc":  "default(100)",
+    "gomemlimit":  "none",
+    "send_buffer":  16,
+    "peak_working_set_during_ramp_mb":  280,
+    "before_gc":  {
+                      "process":  {
+                                      "working_set_mb":  442.2,
+                                      "private_mb":  499.5,
+                                      "threads":  21
+                                  },
+                      "memstats":  {
+                                       "heap_alloc_mb":  252.2,
+                                       "heap_inuse_mb":  264.1,
+                                       "heap_idle_mb":  11.5,
+                                       "heap_released_mb":  5.7,
+                                       "heap_sys_mb":  275.6,
+                                       "stack_inuse_mb":  164.4,
+                                       "mspan_mcache_mb":  5.9,
+                                       "gc_sys_mb":  6.2,
+                                       "other_sys_mb":  6.1,
+                                       "sys_mb":  459.7,
+                                       "heap_objects":  2029186,
+                                       "num_gc":  10,
+                                       "total_alloc_mb":  511
+                                   },
+                      "goroutines":  16009
+                  },
+    "after_forced_gc":  {
+                            "process":  {
+                                            "working_set_mb":  462.8,
+                                            "private_mb":  519.8,
+                                            "threads":  21
+                                        },
+                            "memstats":  {
+                                             "heap_alloc_mb":  163.3,
+                                             "heap_inuse_mb":  184.3,
+                                             "heap_idle_mb":  111.3,
+                                             "heap_released_mb":  6.3,
+                                             "heap_sys_mb":  295.6,
+                                             "stack_inuse_mb":  164.4,
+                                             "mspan_mcache_mb":  4.5,
+                                             "gc_sys_mb":  6.5,
+                                             "other_sys_mb":  6.1,
+                                             "sys_mb":  480.4,
+                                             "heap_objects":  712302,
+                                             "num_gc":  11,
+                                             "total_alloc_mb":  541.2
+                                         }
+                        },
+    "five_seconds_later":  {
+                               "process":  {
+                                               "working_set_mb":  526.1,
+                                               "private_mb":  583.2,
+                                               "threads":  21
+                                           },
+                               "memstats":  {
+                                                "heap_alloc_mb":  210.3,
+                                                "heap_inuse_mb":  222.2,
+                                                "heap_idle_mb":  133.4,
+                                                "heap_released_mb":  4.9,
+                                                "heap_sys_mb":  355.6,
+                                                "stack_inuse_mb":  164.4,
+                                                "mspan_mcache_mb":  5,
+                                                "gc_sys_mb":  7.1,
+                                                "other_sys_mb":  6.2,
+                                                "sys_mb":  542.2,
+                                                "heap_objects":  1041136,
+                                                "num_gc":  12,
+                                                "total_alloc_mb":  739.6
+                                            }
+                           },
+    "host":  {
+                 "cpu":  "AMD Ryzen 7 7435HS                             ",
+                 "logical_processors":  16,
+                 "os":  "Microsoft Windows NT 10.0.26300.0",
+                 "go":  "go version go1.27.1 windows/amd64"
+             }
+}
