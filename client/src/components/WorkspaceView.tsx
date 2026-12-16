@@ -1,8 +1,13 @@
-import type { ReactNode } from 'react'
+import { useState, type ReactNode } from 'react'
+import { addTask } from '../crdt/tasks.ts'
 import type { SyncOptions } from '../crdt/sync.ts'
+import { clearPendingShare, readPendingShare } from '../share/shareTarget.ts'
+import { useMergeSummary } from '../store/useMergeSummary.ts'
 import { useIsHydrated, useWorkspace } from '../store/useWorkspace.ts'
 import { KanbanBoard } from './KanbanBoard.tsx'
+import { MergeSummaryBanner } from './MergeSummaryBanner.tsx'
 import { NoteEditor } from './NoteEditor.tsx'
+import { ShareBanner } from './ShareBanner.tsx'
 import { StatusBar } from './StatusBar.tsx'
 import { ThemeSwitcher } from './ThemeSwitcher.tsx'
 
@@ -24,6 +29,22 @@ interface Props {
 export function WorkspaceView({ workspaceId, sync, token = null, readOnly = false, leading, trailing, panel }: Props) {
   const handle = useWorkspace(workspaceId, { sync, token, readOnly })
   const hydrated = useIsHydrated(handle)
+  const [merge, dismissMerge] = useMergeSummary(workspaceId, handle)
+  const [share, setShare] = useState(() => readPendingShare())
+  const finishShare = () => {
+    clearPendingShare()
+    setShare(null)
+  }
+  const addShared = (title: string): string | null => {
+    if (!handle) return 'The workspace is still loading.'
+    try {
+      addTask(handle.tasks, { title, column: 'todo' })
+    } catch (err) {
+      return err instanceof Error ? err.message : 'Could not add the task.'
+    }
+    finishShare()
+    return null
+  }
 
   return (
     <div className="app">
@@ -36,6 +57,8 @@ export function WorkspaceView({ workspaceId, sync, token = null, readOnly = fals
         <div className="topbar-right"><ThemeSwitcher />{trailing}</div>
       </header>
       {panel}
+      {merge && <MergeSummaryBanner summary={merge} onDismiss={dismissMerge} />}
+      {share && handle && hydrated && <ShareBanner share={share} canAdd={!readOnly} onAdd={addShared} onDismiss={finishShare} />}
       {handle && hydrated ? (
         <main className="workspace">
           <KanbanBoard tasks={handle.tasks} disabled={readOnly} />

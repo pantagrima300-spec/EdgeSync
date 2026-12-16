@@ -39,6 +39,8 @@ Production builds are installable and open offline (service worker, manifest, up
 Putting it on a public HTTPS address: see [docs/deployment.md](docs/deployment.md) (`compose.prod.yaml` adds a Caddy TLS front door).
 
 A Windows desktop build (Tauri) is described in [docs/desktop.md](docs/desktop.md).
+
+Phone layout, share-to-EdgeSync and the reconnect merge summary: [docs/mobile.md](docs/mobile.md).
 To also sync two tabs, run the relay in another terminal (in-memory, no database, loopback only):
 
 ```powershell

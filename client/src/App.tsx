@@ -10,12 +10,14 @@ import {
 import { authFromEnv } from './auth/config.ts'
 import type { AuthProvider, Session } from './auth/provider.ts'
 import { useSession } from './auth/useSession.ts'
+import { PendingShareHint } from './components/ShareBanner.tsx'
 import { SharePanel } from './components/SharePanel.tsx'
 import { ThemeSwitcher } from './components/ThemeSwitcher.tsx'
 import { SignIn } from './components/SignIn.tsx'
 import { WorkspacePicker } from './components/WorkspacePicker.tsx'
 import { WorkspaceView } from './components/WorkspaceView.tsx'
 import { getSync } from './crdt/registry.ts'
+import { readPendingShare } from './share/shareTarget.ts'
 import { relayUrlFromEnv, type AccessChange, type SyncOptions } from './crdt/sync.ts'
 
 // Local-only mode (no VITE_SUPABASE_*): one workspace, no sign-in, exactly as before M4e. Against a relay with a
@@ -152,6 +154,8 @@ function SignedIn({ auth, session, relayUrl, syncOptions, fetchImpl }: {
     [api, session.userId, onSessionExpired],
   )
 
+  const pendingShare = readPendingShare()
+
   const account = (
     <>
       <span className="muted" title="Signed in">{session.email ?? 'Signed in'}</span>
@@ -179,6 +183,7 @@ function SignedIn({ auth, session, relayUrl, syncOptions, fetchImpl }: {
             {notice} <button type="button" className="btn-small" onClick={() => setNotice(null)}>Dismiss</button>
           </p>
         )}
+        {pendingShare && <PendingShareHint share={pendingShare} />}
         <WorkspacePicker api={api} userId={session.userId} token={session.accessToken} onOpen={setOpen} onSessionExpired={onSessionExpired} />
       </Shell>
     )

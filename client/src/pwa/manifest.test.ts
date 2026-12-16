@@ -40,3 +40,13 @@ describe('web app manifest', () => {
     expect(html).toMatch(/<meta name="theme-color" content="#[0-9a-f]{6}"/i)
   })
 })
+
+describe('share target', () => {
+  it('declares a GET share target that maps title, text and url', () => {
+    const st = manifest.share_target
+    expect(st.action).toBe('/share-target')
+    expect(st.method).toBe('GET')
+    expect(st.params).toEqual({ title: 'title', text: 'text', url: 'url' })
+    expect(manifest.scope).toBe('/') // the action must be inside the manifest scope
+  })
+})

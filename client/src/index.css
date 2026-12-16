@@ -175,6 +175,31 @@ ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
 [data-theme='neon'] .share { border-color: var(--accent-2); box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent-2) 45%, transparent), 0 0 18px color-mix(in srgb, var(--accent-2) 26%, transparent); }
 [data-theme='neon'] .notes { border-color: color-mix(in srgb, var(--accent) 60%, var(--border)); }
 
+/* Phones. Layout: compact header, columns as swipeable lanes (the next lane peeks in to show there is more).
+   Touch: 44px targets, actions always visible (there is no hover on a phone), 16px inputs (iOS zooms smaller ones).
+   Drag and drop does not work with touch, so the arrow buttons on each card are how a phone moves things. */
+@media (max-width: 640px) {
+  .app { padding: 10px max(12px, env(safe-area-inset-right)) calc(28px + env(safe-area-inset-bottom)) max(12px, env(safe-area-inset-left)); padding-top: calc(10px + env(safe-area-inset-top)); }
+  .topbar { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px 10px; padding: 4px 0 10px; margin-bottom: 12px; }
+  .topbar .status-bar { grid-column: 1 / -1; order: 3; gap: 6px; }
+  .topbar-left { flex-wrap: nowrap; min-width: 0; }
+  .topbar-right { flex-wrap: nowrap; }
+  .pill { padding: 2px 9px; }
+  .columns { grid-template-columns: none; grid-auto-flow: column; grid-auto-columns: 84%; overflow-x: auto; scroll-snap-type: x mandatory; scroll-padding-inline: 0; overscroll-behavior-x: contain; padding-bottom: 8px; }
+  .column { scroll-snap-align: start; min-height: 140px; }
+  .notes textarea { min-height: 240px; }
+  .share { max-width: none; }
+}
+@media (pointer: coarse) {
+  .card-actions { opacity: 1; gap: 4px; margin-top: 8px; }
+  .card-actions button { min-width: 44px; min-height: 44px; font-size: 1.1rem; }
+  .btn-small, .btn-primary, .picker-item { min-height: 44px; }
+  .theme-switch select { min-height: 44px; font-size: 16px; }
+  input, select, textarea, .notes textarea { font-size: 16px; }
+  .add-form input { min-height: 44px; }
+  .card-title { min-height: 44px; display: flex; align-items: center; }
+}
+
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
 @media (prefers-contrast: more) {
   :root { --border: currentColor; --elev: none; }
@@ -183,3 +208,16 @@ ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
 
 /* New-version banner from the service worker (src/pwa). */
 .update-banner { position: fixed; left: 50%; bottom: 16px; transform: translateX(-50%); z-index: 50; display: flex; gap: 12px; align-items: center; padding: 10px 14px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface); color: var(--text); box-shadow: var(--elev); font-size: 0.9rem; max-width: calc(100vw - 24px); }
+
+/* "Shared to EdgeSync" banner (src/share). */
+.share-banner { display: flex; flex-direction: column; gap: 8px; margin: 0 0 14px; padding: 12px 14px; border: 1px solid var(--accent); border-radius: var(--radius); background: var(--surface); box-shadow: var(--elev); }
+.share-banner p { margin: 0; }
+.share-banner-title { overflow-wrap: anywhere; }
+.share-banner-actions { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+
+/* Reconnect merge summary (src/crdt/mergeDigest.ts). */
+.merge-summary { display: flex; flex-direction: column; gap: 8px; margin: 0 0 14px; padding: 12px 14px; border: 1px solid var(--accent-2); border-radius: var(--radius); background: var(--surface); box-shadow: var(--elev); font-size: 0.9rem; }
+.merge-summary h2 { font-size: 0.8rem; text-transform: uppercase; letter-spacing: 0.07em; color: var(--muted); }
+.merge-lines, .merge-both { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+.merge-both { margin-top: 4px; padding-left: 12px; border-left: 2px solid var(--border); }
+.merge-label { font-weight: 600; overflow-wrap: anywhere; }

@@ -147,6 +147,8 @@ describe('service worker', () => {
     sw.goOffline()
     expect(await sw.request('/', { mode: 'navigate' })).toBe('shell:/index.html')
     expect(await sw.request('/some/deep/link', { mode: 'navigate' })).toBe('shell:/index.html')
+    // the Android share sheet opens this URL; it must load the app even with no network
+    expect(await sw.request('/share-target?text=hello&url=https%3A%2F%2Fa.test', { mode: 'navigate' })).toBe('shell:/index.html')
   })
 
   it('serves hashed assets and shell files from the cache first, even offline', async () => {
