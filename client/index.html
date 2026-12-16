@@ -3,6 +3,9 @@
   <head>
     <meta charset="UTF-8" />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <link rel="apple-touch-icon" href="/icons/apple-touch-icon-180.png" />
+    <meta name="theme-color" content="#f4f5fa" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>EdgeSync</title>
     <script>
@@ -12,7 +15,11 @@
         try { c = localStorage.getItem('edgesync.theme') || 'system' } catch (e) {}
         if (c !== 'light' && c !== 'dark' && c !== 'neon') c = 'system'
         var dark = !!(window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches)
-        document.documentElement.dataset.theme = c === 'system' ? (dark ? 'dark' : 'light') : c
+        var t = c === 'system' ? (dark ? 'dark' : 'light') : c
+        document.documentElement.dataset.theme = t
+        var colors = { light: '#f4f5fa', dark: '#0f1117', neon: '#070814' }
+        var m = document.querySelector('meta[name="theme-color"]')
+        if (m) m.setAttribute('content', colors[t])
         document.documentElement.dataset.themeChoice = c
       })()
     </script>

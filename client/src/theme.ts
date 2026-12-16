@@ -4,6 +4,9 @@
 export type Theme = 'light' | 'dark' | 'neon'
 export type ThemeChoice = 'system' | Theme
 
+/** Browser/OS chrome colour per theme: equal to each theme's --bg in index.css (theme.test.ts checks). */
+export const THEME_COLORS: Readonly<Record<Theme, string>> = { light: '#f4f5fa', dark: '#0f1117', neon: '#070814' }
+
 export const THEME_KEY = 'edgesync.theme'
 export const THEME_CHOICES: ReadonlyArray<{ value: ThemeChoice; label: string }> = [
   { value: 'system', label: 'Match system' },
@@ -48,6 +51,7 @@ export function applyTheme(choice: ThemeChoice, root: HTMLElement = document.doc
   const theme = resolveTheme(choice, systemPrefersDark())
   root.dataset.theme = theme
   root.dataset.themeChoice = choice
+  root.ownerDocument.querySelector('meta[name="theme-color"]')?.setAttribute('content', THEME_COLORS[theme])
   return theme
 }
 

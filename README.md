@@ -33,6 +33,8 @@ npm run dev          # http://localhost:5173, works offline; data stays in this 
 The header has a **Theme** menu: Match system, Light, Dark or Neon. The choice is stored on this device only. Every
 text and background colour pair is checked for WCAG AA contrast by `client/src/theme.contrast.test.ts`.
 
+
+Production builds are installable and open offline (service worker, manifest, update banner): see [docs/pwa.md](docs/pwa.md).
 To also sync two tabs, run the relay in another terminal (in-memory, no database, loopback only):
 
 ```powershell

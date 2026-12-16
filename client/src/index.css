@@ -180,3 +180,6 @@ ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
   :root { --border: currentColor; --elev: none; }
   [data-theme='neon'] .card, [data-theme='neon'] .share, [data-theme='neon'] .btn-primary, [data-theme='neon'] li.card:nth-child(even) { box-shadow: none; }
 }
+
+/* New-version banner from the service worker (src/pwa). */
+.update-banner { position: fixed; left: 50%; bottom: 16px; transform: translateX(-50%); z-index: 50; display: flex; gap: 12px; align-items: center; padding: 10px 14px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface); color: var(--text); box-shadow: var(--elev); font-size: 0.9rem; max-width: calc(100vw - 24px); }

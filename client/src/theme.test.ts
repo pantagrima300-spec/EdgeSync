@@ -2,7 +2,7 @@
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { THEME_KEY, applyTheme, isThemeChoice, readThemeChoice, resolveTheme, saveThemeChoice, type ThemeChoice } from './theme.ts'
+import { THEME_COLORS, THEME_KEY, applyTheme, isThemeChoice, readThemeChoice, resolveTheme, saveThemeChoice, type ThemeChoice } from './theme.ts'
 
 afterEach(() => {
   vi.unstubAllGlobals()
@@ -81,5 +81,50 @@ describe('the pre-paint script in index.html', () => {
     stubDark(false)
     expect(() => new Function(script!)()).not.toThrow()
     expect(document.documentElement.dataset.theme).toBe('light')
+  })
+})
+
+describe('theme-color meta (browser and OS chrome)', () => {
+  const html = readFileSync(resolve(process.cwd(), 'index.html'), 'utf8')
+  const script = /<script>([\s\S]*?)<\/script>/.exec(html)![1]
+  const css = readFileSync(resolve(process.cwd(), 'src/index.css'), 'utf8')
+  const themes = ['light', 'dark', 'neon'] as const
+
+  const withMeta = () => {
+    document.head.innerHTML = '<meta name="theme-color" content="#000000" />'
+    return () => document.querySelector('meta[name="theme-color"]')!.getAttribute('content')
+  }
+
+  it('applyTheme sets the meta to the resolved theme colour', () => {
+    const read = withMeta()
+    for (const t of themes) {
+      applyTheme(t)
+      expect(read()).toBe(THEME_COLORS[t])
+    }
+    stubDark(true)
+    applyTheme('system')
+    expect(read()).toBe(THEME_COLORS.dark)
+  })
+
+  it('applyTheme works when the page has no theme-color meta', () => {
+    document.head.innerHTML = ''
+    expect(() => applyTheme('neon')).not.toThrow()
+  })
+
+  it('the pre-paint script sets the same colour as THEME_COLORS', () => {
+    for (const t of themes) {
+      const read = withMeta()
+      localStorage.setItem(THEME_KEY, t)
+      stubDark(false)
+      new Function(script)()
+      expect(read(), t).toBe(THEME_COLORS[t])
+    }
+  })
+
+  it('each colour equals that theme\'s --bg in index.css', () => {
+    for (const t of themes) {
+      const block = new RegExp("\\[data-theme='" + t + "'\\]\\s*\\{[^}]*?--bg:\\s*(#[0-9a-f]{6})", 'i').exec(css)
+      expect(block?.[1]?.toLowerCase(), t).toBe(THEME_COLORS[t])
+    }
   })
 })
