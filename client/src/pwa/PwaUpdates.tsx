@@ -1,9 +1,10 @@
 import { useEffect, useState } from 'react'
+import { isDesktopApp } from './env.ts'
 import { registerServiceWorker, type ApplyUpdate } from './register.ts'
 
 /** Registers the service worker (production only) and shows a banner when a new version is ready. */
 export function PwaUpdates({
-  enabled = import.meta.env.PROD,
+  enabled = import.meta.env.PROD && !isDesktopApp(),
   register = registerServiceWorker,
 }: {
   enabled?: boolean

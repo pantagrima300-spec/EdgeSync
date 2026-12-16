@@ -8,6 +8,8 @@ import { PwaUpdates } from './PwaUpdates.tsx'
 let root: Root | null = null
 let host: HTMLElement | null = null
 afterEach(() => {
+  vi.unstubAllEnvs()
+  delete (window as any).__TAURI_INTERNALS__
   act(() => root?.unmount())
   host?.remove()
 })
@@ -44,5 +46,29 @@ describe('PwaUpdates', () => {
     mount(<PwaUpdates enabled register={register} />)
     await act(async () => {})
     expect(host!.textContent).toBe('')
+  })
+
+  describe('default enablement (no explicit "enabled")', () => {
+    it('registers in a production browser build', () => {
+      vi.stubEnv('PROD', true)
+      const register = vi.fn(async () => {})
+      mount(<PwaUpdates register={register} />)
+      expect(register).toHaveBeenCalledTimes(1)
+    })
+
+    it('does not register inside the Tauri desktop shell, even in production', () => {
+      vi.stubEnv('PROD', true)
+      ;(window as any).__TAURI_INTERNALS__ = {}
+      const register = vi.fn(async () => {})
+      mount(<PwaUpdates register={register} />)
+      expect(register).not.toHaveBeenCalled()
+    })
+
+    it('does not register in development', () => {
+      vi.stubEnv('PROD', false)
+      const register = vi.fn(async () => {})
+      mount(<PwaUpdates register={register} />)
+      expect(register).not.toHaveBeenCalled()
+    })
   })
 })

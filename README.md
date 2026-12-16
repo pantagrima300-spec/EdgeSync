@@ -37,6 +37,8 @@ text and background colour pair is checked for WCAG AA contrast by `client/src/t
 Production builds are installable and open offline (service worker, manifest, update banner): see [docs/pwa.md](docs/pwa.md).
 
 Putting it on a public HTTPS address: see [docs/deployment.md](docs/deployment.md) (`compose.prod.yaml` adds a Caddy TLS front door).
+
+A Windows desktop build (Tauri) is described in [docs/desktop.md](docs/desktop.md).
 To also sync two tabs, run the relay in another terminal (in-memory, no database, loopback only):
 
 ```powershell
