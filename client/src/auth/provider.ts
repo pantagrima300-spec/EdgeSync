@@ -25,7 +25,8 @@ export interface AuthProvider {
   /** 'redirect' = sign in on the provider's own page (OpenID Connect); default 'password' = email and password in the app. */
   readonly kind?: 'password' | 'redirect'
   /** Redirect providers: leave for the provider's sign-in page. */
-  beginSignIn?(): Promise<void>
+  /** register: open the provider's account-creation page instead of its sign-in page (ignored by providers without one). */
+  beginSignIn?(opts?: { register?: boolean }): Promise<void>
   /** Redirect providers: finish a sign-in from the URL the operating system handed back to the app. */
   completeSignIn?(url: string): Promise<void>
   /** A message about the last sign-in attempt (e.g. it was cancelled), shown once. */

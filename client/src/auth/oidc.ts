@@ -65,6 +65,8 @@ interface Pending {
 interface Endpoints {
   authorization: string
   token: string
+  /** RP-initiated logout (OpenID Connect). Optional: Dex has none. */
+  endSession?: string
 }
 
 const b64url = (bytes: Uint8Array): string => {
@@ -180,7 +182,7 @@ export function createOidcProvider(config: OidcConfig, deps: OidcDeps = {}): Aut
     endpoints ??= (async () => {
       const res = await f(`${issuer}/.well-known/openid-configuration`, { headers: { Accept: 'application/json' } })
       if (!res.ok) throw new Error('The sign-in server did not answer')
-      const doc = (await res.json()) as { issuer?: unknown; authorization_endpoint?: unknown; token_endpoint?: unknown }
+      const doc = (await res.json()) as { issuer?: unknown; authorization_endpoint?: unknown; token_endpoint?: unknown; end_session_endpoint?: unknown }
       // A document that names another issuer is a mix-up attack or a misconfiguration: never follow it.
       if (typeof doc.issuer !== 'string' || trimSlash(doc.issuer) !== issuer) throw new Error('The sign-in server named a different issuer')
       const same = (v: unknown): string => {
@@ -194,7 +196,13 @@ export function createOidcProvider(config: OidcConfig, deps: OidcDeps = {}): Aut
         if (u.origin !== issuerUrl.origin) throw new Error('The sign-in server sent an endpoint on another origin')
         return v
       }
-      return { authorization: same(doc.authorization_endpoint), token: same(doc.token_endpoint) }
+      const base = { authorization: same(doc.authorization_endpoint), token: same(doc.token_endpoint) }
+      // Optional, so a bad value only disables provider logout; it must not break sign-in.
+      try {
+        return { ...base, endSession: same(doc.end_session_endpoint) }
+      } catch {
+        return base
+      }
     })().catch((e: unknown) => {
       endpoints = undefined // a failure is not cached: the next attempt asks again
       throw e
@@ -298,7 +306,7 @@ export function createOidcProvider(config: OidcConfig, deps: OidcDeps = {}): Aut
   }
 
   function cleanAddressBar(url: URL) {
-    for (const k of ['code', 'state', 'error', 'error_description']) url.searchParams.delete(k)
+    for (const k of ['code', 'state', 'error', 'error_description', 'iss', 'session_state']) url.searchParams.delete(k)
     page.replace(url.pathname + (url.search || '') + url.hash)
   }
 
@@ -385,7 +393,7 @@ export function createOidcProvider(config: OidcConfig, deps: OidcDeps = {}): Aut
       return Promise.reject(new AuthError('This app signs in on the provider’s page. Use the sign-in button.'))
     },
 
-    async beginSignIn() {
+    async beginSignIn(opts) {
       const { authorization } = await discover()
       const verifier = random(48)
       const challenge = b64url(new Uint8Array(await cr.subtle.digest('SHA-256', new TextEncoder().encode(verifier))))
@@ -400,6 +408,8 @@ export function createOidcProvider(config: OidcConfig, deps: OidcDeps = {}): Aut
       u.searchParams.set('nonce', pending.nonce)
       u.searchParams.set('code_challenge', challenge)
       u.searchParams.set('code_challenge_method', 'S256')
+      // OpenID Connect 'prompt=create' asks for the registration page. Providers that do not know it ignore it.
+      if (opts?.register) u.searchParams.set('prompt', 'create')
       await navigate(u.toString())
     },
 
@@ -417,9 +427,24 @@ export function createOidcProvider(config: OidcConfig, deps: OidcDeps = {}): Aut
     },
 
     async signOut() {
+      const stored = readStored()
       clearStored()
       pendingStore.removeItem(PENDING_KEY)
       emit(null)
+      // Also end the provider's own session, or its cookie would sign the next person straight back in as this one.
+      // Skipped offline: this device is signed out either way, and leaving the page would strand an offline app.
+      if (!stored || (typeof navigator !== 'undefined' && navigator.onLine === false)) return
+      try {
+        const { endSession } = await discover()
+        if (!endSession) return
+        const u = new URL(endSession)
+        u.searchParams.set('id_token_hint', stored.idToken)
+        u.searchParams.set('client_id', config.clientId)
+        u.searchParams.set('post_logout_redirect_uri', redirectUri())
+        await navigate(u.toString())
+      } catch {
+        /* provider unreachable: signed out on this device; its own session expires by itself */
+      }
     },
 
     refresh() {

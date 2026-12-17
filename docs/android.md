@@ -21,7 +21,7 @@ Set `JAVA_HOME` and `ANDROID_HOME`, and create `client/android/local.properties`
 ```powershell
 cd client
 $env:VITE_RELAY_URL = "wss://your.host/ws"   # baked into the build; empty = local-only app
-$env:VITE_OIDC_ISSUER = "https://your.host/dex"; $env:VITE_OIDC_CLIENT_ID = "edgesync-web"   # only if you sign in with your own server
+$env:VITE_OIDC_ISSUER = "https://your.host/auth/realms/edgesync"; $env:VITE_OIDC_CLIENT_ID = "edgesync-web"   # only if you sign in with your own server
 npm run android:sync                          # vite build + copy into the Android project
 cd android
 .\gradlew.bat assembleDebug
@@ -48,7 +48,7 @@ hand that APK to anyone.** Run the relay on loopback (`-addr 127.0.0.1:18090 -al
 
 ## Signing in
 
-With `VITE_OIDC_ISSUER` and `VITE_OIDC_CLIENT_ID` set (the bundled Dex, or any OpenID Connect provider; see
+With `VITE_OIDC_ISSUER` and `VITE_OIDC_CLIENT_ID` set (the bundled Keycloak, or any OpenID Connect provider; see
 [auth.md](auth.md)), the Sign in button opens the **system browser** (a Chrome Custom Tab). After the person signs in,
 the provider redirects to `app.edgesync.mobile:/callback`, Android starts the app with that URL, and the app finishes the
 sign-in. Why not in the WebView: a server redirect back to the app's own origin (`https://localhost`) is never answered

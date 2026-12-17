@@ -29,6 +29,14 @@ describe('SignIn with a redirect (OpenID Connect) provider', () => {
     expect(screen.queryByLabelText(/email/i)).toBeNull()
     fireEvent.click(screen.getByRole('button', { name: 'Sign in' }))
     expect(auth.beginSignIn).toHaveBeenCalledTimes(1)
+    expect(auth.beginSignIn).toHaveBeenCalledWith(undefined)
+  })
+
+  it('has a Create an account button that asks the provider for its registration page', () => {
+    const auth = redirectAuth()
+    render(<SignIn auth={auth} onLocal={() => {}} />)
+    fireEvent.click(screen.getByRole('button', { name: /create an account/i }))
+    expect(auth.beginSignIn).toHaveBeenCalledWith({ register: true })
   })
 
   it('shows what happened to the last attempt, such as a cancelled sign-in', () => {

@@ -97,6 +97,17 @@ describe('beginSignIn', () => {
     expect(saved.verifier.length).toBeGreaterThanOrEqual(43) // RFC 7636 minimum
   })
 
+  it('asks for the account-creation page only when told to (prompt=create), and otherwise sends no prompt', async () => {
+    const plain = setup()
+    expect((await begin(plain)).searchParams.has('prompt')).toBe(false)
+    const reg = setup()
+    await reg.p.beginSignIn!({ register: true })
+    const u = new URL(reg.assigned.at(-1)!)
+    expect(u.searchParams.get('prompt')).toBe('create')
+    expect(u.searchParams.get('code_challenge_method')).toBe('S256') // still the same protected flow
+    expect(JSON.parse(reg.pending.getItem(PENDING_KEY)!).state).toBe(u.searchParams.get('state'))
+  })
+
   it('uses fresh random values every time', async () => {
     const t = setup()
     const a = await begin(t)
@@ -124,6 +135,15 @@ describe('the callback', () => {
     void body
     return json({ id_token: idToken({ nonce: nonceFrom() }), refresh_token: 'R1', expires_in: 3600 })
   }
+
+  it('also removes the iss and session_state parameters some providers add, and keeps the rest of the address', async () => {
+    let nonce = ''
+    const t = setup({ token: okToken(() => nonce) })
+    const saved = await arrive(t, (s) => `code=abc&state=${s}&iss=${encodeURIComponent(ISSUER)}&session_state=zz&keep=1`)
+    nonce = saved.nonce
+    await t.p.getSession()
+    expect(t.replaced).toEqual(['/?keep=1'])
+  })
 
   it('exchanges the code with the stored verifier and signs in', async () => {
     let nonce = ''
@@ -305,6 +325,70 @@ describe('refresh and the stored session', () => {
     expect(t.storage.getItem(SESSION_KEY)).toBeNull()
     expect(seen).toEqual([null])
     expect(await t.p.refresh()).toBeNull()
+  })
+
+  describe('ending the provider session too', () => {
+    const END = `${ISSUER}/logout`
+    function withSession(disco?: () => Response) {
+      const t = setup({ disco })
+      const id = idToken({ exp: T0 / 1000 + 3600 })
+      t.storage.setItem(SESSION_KEY, JSON.stringify({ idToken: id, refreshToken: 'R1', expiresAt: T0 / 1000 + 3600 }))
+      return { t, id }
+    }
+
+    it('sends the person to the provider logout with the id token hint and a way back, after forgetting the tokens', async () => {
+      const { t, id } = withSession(() => discovery({ end_session_endpoint: END }))
+      await t.p.signOut()
+      expect(t.storage.getItem(SESSION_KEY)).toBeNull()
+      const u = new URL(t.assigned.at(-1)!)
+      expect(`${u.origin}${u.pathname}`).toBe(END)
+      expect(u.searchParams.get('id_token_hint')).toBe(id)
+      expect(u.searchParams.get('client_id')).toBe(CLIENT)
+      expect(u.searchParams.get('post_logout_redirect_uri')).toBe(`${ORIGIN}/`)
+    })
+
+    it('only signs out locally when the provider has no logout endpoint (Dex)', async () => {
+      const { t } = withSession()
+      await t.p.signOut()
+      expect(t.storage.getItem(SESSION_KEY)).toBeNull()
+      expect(t.assigned).toEqual([])
+    })
+
+    it('does not leave the page while offline', async () => {
+      const { t } = withSession(() => discovery({ end_session_endpoint: END }))
+      vi.stubGlobal('navigator', { onLine: false })
+      try {
+        await t.p.signOut()
+      } finally {
+        vi.unstubAllGlobals()
+      }
+      expect(t.storage.getItem(SESSION_KEY)).toBeNull()
+      expect(t.assigned).toEqual([])
+    })
+
+    it('still signs out when the provider cannot be reached', async () => {
+      const { t } = withSession(() => {
+        throw new Error('down')
+      })
+      await expect(t.p.signOut()).resolves.toBeUndefined()
+      expect(t.storage.getItem(SESSION_KEY)).toBeNull()
+      expect(t.assigned).toEqual([])
+    })
+
+    it('ignores a logout endpoint on another origin, and sign-in still works', async () => {
+      const { t } = withSession(() => discovery({ end_session_endpoint: 'https://evil.example/logout' }))
+      await t.p.signOut()
+      expect(t.assigned).toEqual([])
+      await t.p.beginSignIn!()
+      expect(t.assigned).toHaveLength(1)
+    })
+
+    it('does nothing more when nobody was signed in', async () => {
+      const t = setup({ disco: () => discovery({ end_session_endpoint: END }) })
+      await t.p.signOut()
+      expect(t.assigned).toEqual([])
+      expect(t.calls).toEqual([]) // no pointless request to the provider
+    })
   })
 
   it('refreshes by itself shortly before expiry', async () => {

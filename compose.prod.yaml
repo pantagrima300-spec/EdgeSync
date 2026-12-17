@@ -11,10 +11,10 @@ services:
       # Browsers send the page's host (and port, if not the default) as the WebSocket Origin; it must match.
       # tauri.localhost = the Windows desktop app, localhost = the Android app: both send those as their Origin.
       EDGESYNC_ALLOWED_ORIGINS: ${PUBLIC_HOST:-${DOMAIN:?set DOMAIN in .env (your public host name)}},tauri.localhost,localhost
-      # With `--profile dex` the relay trusts the bundled sign-in server. It reaches it through Caddy under the public
+      # With `--profile keycloak` the relay trusts the bundled sign-in server. It reaches it through Caddy under the public
       # name (see the alias on the caddy service), so the certificate is the real one. Another provider: set these in .env.
-      EDGESYNC_JWKS_URL: ${EDGESYNC_JWKS_URL:-https://${DOMAIN}/dex/keys}
-      EDGESYNC_JWT_ISSUER: ${EDGESYNC_JWT_ISSUER:-https://${DOMAIN}/dex}
+      EDGESYNC_JWKS_URL: ${EDGESYNC_JWKS_URL:-https://${DOMAIN}/auth/realms/edgesync/protocol/openid-connect/certs}
+      EDGESYNC_JWT_ISSUER: ${EDGESYNC_JWT_ISSUER:-https://${DOMAIN}/auth/realms/edgesync}
       EDGESYNC_JWT_AUDIENCE: ${EDGESYNC_JWT_AUDIENCE:-edgesync-web}
 
   web:
@@ -22,18 +22,50 @@ services:
       args:
         # Compiled into the app, so changing the domain means rebuilding (--build). wss:// because the page is https://.
         VITE_RELAY_URL: wss://${PUBLIC_HOST:-${DOMAIN:?set DOMAIN in .env (your public host name)}}/ws
-        VITE_OIDC_ISSUER: ${VITE_OIDC_ISSUER:-https://${DOMAIN}/dex}
+        VITE_OIDC_ISSUER: ${VITE_OIDC_ISSUER:-https://${DOMAIN}/auth/realms/edgesync}
         VITE_OIDC_CLIENT_ID: ${VITE_OIDC_CLIENT_ID:-edgesync-web}
 
-  # The sign-in server. Only started with `--profile dex`; needs deploy/dex/config.yaml (see config.example.yaml).
-  dex:
-    profiles: [dex]
-    image: ghcr.io/dexidp/dex:v2.45.1
-    command: ["dex", "serve", "/etc/dex/config.yaml"]
+  # The sign-in server: account creation (sign up), sign in, Google. Only started with `--profile keycloak`.
+  # Needs deploy/keycloak/realm.json (copy realm.example.json) and KEYCLOAK_* in .env. See docs/auth.md.
+  keycloak-db:
+    profiles: [keycloak]
+    image: docker.io/library/postgres:16-alpine
+    environment:
+      POSTGRES_USER: keycloak
+      POSTGRES_DB: keycloak
+      POSTGRES_PASSWORD: ${KEYCLOAK_DB_PASSWORD:?set KEYCLOAK_DB_PASSWORD in .env (letters and digits only)}
     volumes:
-      - ./deploy/dex/config.yaml:/etc/dex/config.yaml:ro
-      - dex-data:/var/dex      # signing keys and refresh tokens
-    read_only: true
+      - keycloak-db-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U keycloak -d keycloak"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    restart: unless-stopped
+
+  keycloak:
+    profiles: [keycloak]
+    image: quay.io/keycloak/keycloak:26.8.3
+    command: ["start", "--import-realm"]    # the realm is imported once, on first start; later edits are made in the admin console
+    depends_on:
+      keycloak-db:
+        condition: service_healthy
+    environment:
+      KC_DB: postgres
+      KC_DB_URL: jdbc:postgresql://keycloak-db:5432/keycloak
+      KC_DB_USERNAME: keycloak
+      KC_DB_PASSWORD: ${KEYCLOAK_DB_PASSWORD:?set KEYCLOAK_DB_PASSWORD in .env (letters and digits only)}
+      KC_HTTP_ENABLED: "true"                # Caddy terminates TLS; this port is not published to the network
+      KC_HTTP_RELATIVE_PATH: /auth
+      KC_HOSTNAME: https://${DOMAIN}/auth
+      KC_HOSTNAME_ADMIN: http://localhost:${KEYCLOAK_ADMIN_PORT:-8080}/auth    # the admin console is reached through an SSH tunnel, never through Caddy
+      KC_PROXY_HEADERS: xforwarded
+      KC_BOOTSTRAP_ADMIN_USERNAME: ${KEYCLOAK_ADMIN_USER:-admin}
+      KC_BOOTSTRAP_ADMIN_PASSWORD: ${KEYCLOAK_ADMIN_PASSWORD:?set KEYCLOAK_ADMIN_PASSWORD in .env (12+ characters)}
+    ports:
+      - "127.0.0.1:${KEYCLOAK_ADMIN_PORT:-8080}:8080"    # only this machine: for the admin console over an SSH tunnel
+    volumes:
+      - ./deploy/keycloak/realm.json:/opt/keycloak/data/import/realm.json:ro
     cap_drop: [ALL]
     security_opt:
       - no-new-privileges:true
@@ -47,7 +79,7 @@ services:
     networks:
       default:
         aliases:
-          - ${DOMAIN}     # lets the relay reach https://${DOMAIN}/dex/keys from inside the Compose network
+          - ${DOMAIN}     # lets the relay reach https://${DOMAIN}/auth/... from inside the Compose network
     environment:
       DOMAIN: ${DOMAIN:?set DOMAIN in .env (your public host name)}
     ports:
@@ -65,6 +97,6 @@ services:
     restart: unless-stopped
 
 volumes:
-  dex-data:
+  keycloak-db-data:
   caddy-data:
   caddy-config:

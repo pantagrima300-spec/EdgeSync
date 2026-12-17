@@ -8,4 +8,4 @@ server/bin/
 *.exe
 .DS_Store
 # Real sign-in server config: contains password hashes
-deploy/dex/config.yaml
+deploy/keycloak/realm.json

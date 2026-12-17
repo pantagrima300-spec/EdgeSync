@@ -14,10 +14,15 @@
 	handle @relay {
 		reverse_proxy relay:8080
 	}
-	# The sign-in server (compose profile "dex"): login page, discovery, token and key endpoints under /dex.
-	@dex path /dex /dex/*
-	handle @dex {
-		reverse_proxy dex:5556
+	# The sign-in server (compose profile "keycloak") lives under /auth. Its admin console and the master realm are
+	# NOT served to the internet: administer it over an SSH tunnel (docs/auth.md). This block must stay first.
+	@kcadmin path /auth/admin /auth/admin/* /auth/realms/master /auth/realms/master/*
+	handle @kcadmin {
+		respond 404
+	}
+	@keycloak path /auth /auth/*
+	handle @keycloak {
+		reverse_proxy keycloak:8080
 	}
 	handle {
 		reverse_proxy web:8080

@@ -38,7 +38,7 @@ services:
       EDGESYNC_JWT_SECRET: ${EDGESYNC_JWT_SECRET:-}
       EDGESYNC_JWKS_URL: ${EDGESYNC_JWKS_URL:-}
       EDGESYNC_JWT_ISSUER: ${EDGESYNC_JWT_ISSUER:-}
-      # Empty = "authenticated" (Supabase). A standard OpenID Connect provider (Dex) uses its client id: edgesync-web.
+      # Empty = "authenticated" (Supabase). A standard OpenID Connect provider (Keycloak, Dex) uses its client id: edgesync-web.
       EDGESYNC_JWT_AUDIENCE: ${EDGESYNC_JWT_AUDIENCE:-}
       EDGESYNC_ALLOWED_ORIGINS: localhost:${WEB_PORT:-8081},127.0.0.1:${WEB_PORT:-8081}
       EDGESYNC_ENABLE_COMPACTION: ${EDGESYNC_ENABLE_COMPACTION:-true}

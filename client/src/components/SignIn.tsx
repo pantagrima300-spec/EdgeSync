@@ -34,12 +34,12 @@ export function SignIn({ auth, onLocal }: Props) {
     }
   }
 
-  const redirect = async () => {
+  const redirect = async (register = false) => {
     if (busy) return
     setBusy(true)
     setError(null)
     try {
-      await auth.beginSignIn?.() // leaves the page; if it returns, something went wrong
+      await auth.beginSignIn?.(register ? { register: true } : undefined) // leaves the page; if it returns, something went wrong
     } catch {
       setError('Could not reach the sign-in server. Check your connection and try again.')
     } finally {
@@ -55,8 +55,11 @@ export function SignIn({ auth, onLocal }: Props) {
           Signing in lets you open shared workspaces. Your work always stays on this device first.
         </p>
         {error && <p className="form-error" role="alert">{error}</p>}
-        <button type="button" className="btn-primary" disabled={busy} onClick={redirect}>
+        <button type="button" className="btn-primary" disabled={busy} onClick={() => void redirect()}>
           {busy ? 'Opening sign-in…' : 'Sign in'}
+        </button>
+        <button type="button" className="btn-small" disabled={busy} onClick={() => void redirect(true)}>
+          New here? Create an account
         </button>
         <button type="button" className="btn-small" onClick={onLocal}>
           Continue without signing in (this device only)

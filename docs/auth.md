@@ -4,7 +4,7 @@ The relay side (token checks, roles, REST) is in `protocol.md` > "Authentication
 the client half and how to connect it to a real Supabase project.
 
 > **Two ways to sign in.** This page was written for Supabase. The app can instead use **any OpenID Connect provider**; the
-> repository ships a self-hosted one (Dex). See [Your own sign-in server](#your-own-sign-in-server-openid-connect-dex)
+> repository ships a self-hosted one (Keycloak). See [Your own sign-in server](#your-own-sign-in-server-openid-connect-keycloak)
 > below. Supabase is not needed for that and was not used to test it.
 
 ## Modes
@@ -142,11 +142,16 @@ locally signed tokens. Not checked: a real provider's email claim, two real brow
 - `auth/devProvider.ts` exists only for development (`VITE_DEV_FAKE_AUTH=1` under `npm run dev`) and is removed
   from production builds (checked by searching the built bundle for its storage key).
 
-## Your own sign-in server (OpenID Connect, Dex)
+## Your own sign-in server (OpenID Connect, Keycloak)
 
 The app signs in with the standard **authorization-code flow with PKCE** against any OpenID Connect provider. The repository
-ships a configuration for **Dex**, a small self-hosted provider. Nothing here needs a Supabase account, and the app never
-sees or stores a password: the person types it on the provider's page.
+ships a configuration for **Keycloak**, which gives people what a normal app has: **Create an account** (email + password they choose),
+**Sign in**, and **Sign in with Google**. Nothing here needs a Supabase account, and the app never sees or stores a password: the
+person types it on the provider's page.
+
+What the person sees: the app shows *Sign in* and *New here? Create an account*. The second one opens Keycloak's Register page (the app
+adds `prompt=create` to the sign-in request). After registering, they are signed in. Later they use *Sign in* (email + password, or the Google button).
+*Sign out* in the app also ends the provider's own session (OpenID Connect logout), so the next person on a shared computer is not signed in as them.
 
 ### How it works
 
@@ -161,54 +166,86 @@ sees or stores a password: the person types it on the provider's page.
    *Trade-off:* script running in the page could read those tokens, as with any browser app that stays signed in.
 5. Safety rules, each with tests: endpoints must be on the issuer's own origin; the issuer must be https (http only on
    loopback, for development); a callback without this tab's `state` is ignored; refresh is single-flight (refresh tokens rotate); a
-   network failure keeps the session, only a refusal by the provider ends it.
+   network failure keeps the session, only a refusal by the provider ends it. Sign-out only leaves the page for the provider's logout
+   when online.
 
 ### Settings
 
 | Where | Setting | Meaning |
 | --- | --- | --- |
 | apps (build time) | `VITE_OIDC_ISSUER`, `VITE_OIDC_CLIENT_ID` | provider URL (as in its discovery document) and client id |
-| relay | `-jwks-url` / `EDGESYNC_JWKS_URL` | the provider's keys, e.g. `https://host/dex/keys` |
-| relay | `-jwt-issuer` / `EDGESYNC_JWT_ISSUER` | must equal the token's `iss` |
+| relay | `-jwks-url` / `EDGESYNC_JWKS_URL` | the provider's keys, e.g. `https://host/auth/realms/edgesync/protocol/openid-connect/certs` |
+| relay | `-jwt-issuer` / `EDGESYNC_JWT_ISSUER` | must equal the token's `iss`, e.g. `https://host/auth/realms/edgesync` |
 | relay | `-jwt-audience` / `EDGESYNC_JWT_AUDIENCE` | must equal the client id (default `authenticated` is Supabase's value) |
 
-The provider's `sub` is an opaque string; the relay maps it to a stable UUID (docs/protocol.md "User ids").
+The provider's `sub` is an opaque string; the relay maps non-UUID values to a stable UUID (docs/protocol.md "User ids"). Keycloak's are UUIDs and pass through.
 
-### Deploying Dex with the production overlay
+### Deploying Keycloak with the production overlay
 
 ```powershell
-copy deploy\dex\config.example.yaml deploy\dex\config.yaml     # git-ignored; replace example.com with your DOMAIN
-.\scripts\dex-hash.ps1                                            # asks for a password (hidden), prints a hash for staticPasswords
-docker compose -f compose.yaml -f compose.prod.yaml --profile dex up --build -d      # podman compose works the same
+copy deploy\keycloak\realm.example.json deploy\keycloak\realm.json    # git-ignored; replace example.com with your DOMAIN (3 places)
+# In .env (never in git, never in chat): KEYCLOAK_DB_PASSWORD (letters/digits), KEYCLOAK_ADMIN_PASSWORD (12+ characters)
+docker compose -f compose.yaml -f compose.prod.yaml --profile keycloak up --build -d      # podman compose works the same
 ```
 
-Caddy serves Dex under `https://DOMAIN/dex`; the relay reaches it through Caddy under the same name (a network alias), so the certificate is the real one.
-People are listed in the config by hand; Dex has no sign-up page. To use an existing account (GitHub, Google, Microsoft, a company
-directory) add a Dex connector instead.
+Caddy serves Keycloak under `https://DOMAIN/auth`; the relay reaches it through Caddy under the same name (a network alias), so the certificate is the real one.
+The realm file is imported **once**, on Keycloak's first start. After that, change settings in the admin console (an edited file is ignored).
+Keycloak keeps its users in its own Postgres container (`keycloak-db`, volume `keycloak-db-data`): back that volume up like the main database.
 
-The apps call the provider's discovery and token endpoints themselves, so the provider must list each app origin under
-`web.allowedOrigins` (CORS): `https://DOMAIN` (web), `http://tauri.localhost` (Windows app), `https://localhost` (Android), and each
-redirect URI: `https://DOMAIN/`, `http://tauri.localhost/`, `https://localhost/`, `app.edgesync.mobile:/callback`. The example config has all of them.
+What the realm sets: registration on, email is the username, no duplicate emails, passwords at least 12 characters and not the email,
+5 failed sign-ins lock the account for a while (up to 15 minutes), ID tokens are set to last 15 minutes (not measured), refresh tokens rotate, the client `edgesync-web` is public,
+requires PKCE (S256), has no password-grant, and may only return to `https://DOMAIN/`, `http://tauri.localhost/`, `app.edgesync.mobile:/callback`.
+
+**The admin console is not on the internet.** Caddy answers 404 for `/auth/admin` and `/auth/realms/master` (tested, including `//`, `%61`, `./`, `..` and
+upper-case tricks). Keycloak publishes `127.0.0.1:${KEYCLOAK_ADMIN_PORT:-8080}` on the server only. Reach it from your computer with an SSH tunnel:
+
+```powershell
+ssh -L 8080:127.0.0.1:8080 you@your.server          # then open http://localhost:8080/auth/admin/ and sign in as KEYCLOAK_ADMIN_USER
+```
+
+### Email: verification and password reset need an SMTP server
+
+The realm turns **email verification on** and **Forgot password on**; both send mail. Without an SMTP server configured (admin console >
+*Realm settings* > *Email*), a new person cannot finish registering and "Forgot password" fails. This matters for the app too: invitations are claimed
+only for a **verified** email, so an unverified account never receives shared workspaces (safe, but the feature appears to do nothing).
+For a local trial without SMTP, turn *Verify email* off in the realm file (`"verifyEmail": false`) or in the console. Google sign-in does not need SMTP: Google's email is
+treated as verified.
+
+### Sign in with Google
+
+Google needs an OAuth client that **only you** can create (it is tied to your Google account). Keep its secret out of chat, files and git.
+
+1. Google Cloud Console > *APIs & Services* > *OAuth consent screen* (set it up once), then *Credentials* > *Create credentials* > *OAuth client ID* > type **Web application**.
+2. Under *Authorised redirect URIs* add: `https://DOMAIN/auth/realms/edgesync/broker/google/endpoint`
+3. With Keycloak running, run `.\scripts\keycloak-google.ps1`. It asks for the client ID and (hidden) the secret and adds the Google button.
+   Run it again to change the values. Nothing is written to disk and the secret is not shown or placed on a command line.
+
+Google's own sign-in is used for Google accounts: people never create an EdgeSync password for them. A person who first registered with a password and later uses Google
+with the same email is asked by Keycloak to confirm it is the same account (its standard *first broker login* flow); that step emails a link, so it needs SMTP too.
 
 ### Per app
 
 - **Web / PWA:** redirects to the provider and back to `https://DOMAIN/`.
 - **Windows app:** the provider's page opens in the app's own window and the redirect returns to `http://tauri.localhost/`. While it shows a
-  remote page, every Tauri command is refused (`not allowed by ACL`): checked.
+  remote page, every Tauri command is refused (`not allowed by ACL`): checked (with Dex).
 - **Android app:** the system browser (Chrome Custom Tab) does the sign-in and returns through `app.edgesync.mobile:/callback` ([android.md](android.md)).
+  Google refuses sign-in inside embedded WebViews, which is one more reason for the system browser.
 
 ### Verification status (OpenID Connect)
 
 | Item | Status |
 | --- | --- |
-| Provider logic: 20 mutation checks over state, nonce, audience, issuer, expiry, PKCE, endpoint origin, refresh | run, all caught |
-| Real Dex v2.45.1 (local): sign in in real Edge, create a workspace, sync, reload, silent refresh, sign out | run, passed |
-| Live token expiry: with 2-minute tokens the app stayed in sync for 200 s (8 relay connections, renewed each time) | run, passed |
-| Relay: audience setting, subject mapping (independent test vector, 8 mutation checks) | run, passed |
-| Windows app against Dex: sign-in inside the window, workspace synced; remote page cannot call Tauri commands | run, passed |
-| Android app against Dex: browser hand-off requested, redirect delivered through the intent filter, sign-in finished and synced | run, passed (Chrome's own screen not exercised) |
-| `compose.prod.yaml` with Dex: config renders; Dex starts read-only, non-root, with a fresh volume; password hash helper accepts the right password and refuses a wrong one | run, passed |
-| **Real domain, Caddy certificate, relay reaching Dex through Caddy** | **not verified** |
+| Provider logic: mutation checks over state, nonce, audience, issuer, expiry, PKCE, endpoint origin, refresh; and for the provider logout and address-bar cleanup (6 more; one survived at first, its test was tightened) | run, all caught. The create-account request (`prompt=create`) has tests but was not mutation-checked |
+| **Real Keycloak 26.8.3 (local, dev mode) in real browser: Create an account > register page; short password refused ("minimum length 12"); register with a valid one > signed in > create workspace > relay accepts the token ("in step with relay") > sign out > Sign in > wrong password refused > right password > the same workspace is listed as Owner** | run, passed |
+| Keycloak logout round trip: Sign out goes to the provider's logout and returns signed out | run, passed (that this ends the provider's **cookie** session was **not** observable: the test browser did not keep Keycloak's cookie over plain http) |
+| `compose.prod.yaml` `--profile keycloak`: renders; Keycloak starts in production mode (`start`) with its own Postgres, imports the realm; issuer, logout and keys URLs are `https://DOMAIN/auth/...` behind forwarded headers; plain http from outside is refused | run, passed |
+| Caddy: config valid; admin console and master realm answer 404 for 12 attempts incl. path tricks; the real realm is routed to Keycloak | run, passed |
+| Google button appears and its sign-in link points at Keycloak's broker; `keycloak-google.ps1` payload logic creates and updates the provider (dummy values) | run, passed |
+| **Completing a real Google sign-in** (needs your Google OAuth client) | **not verified** |
+| **Email verification, forgot password, linking a Google login to an existing password account** (need SMTP) | **not verified** |
+| **Real domain with a Caddy certificate; the relay reaching Keycloak through Caddy; the admin console over an SSH tunnel** | **not verified** |
+| Windows app and Android app against Keycloak (they were verified against Dex; the code path is the same, the redirect URIs are in the realm) | **not re-run with Keycloak** |
 | A real phone, a clean Windows machine | **not verified** |
-| Password reset, sign-up, user management | **not provided** (edit the Dex config; or use a connector) |
-| Signing out of the app does not end a session at the provider (Dex has no end-session endpoint); the next Sign in asks for the password again | by design |
+| Keycloak's own pages carry its default look (not EdgeSync branding) | by design for now |
+
+Dex (a lighter provider without sign-up) was used to develop the OIDC client and is still a valid choice for a fixed list of people: nothing in the app is Keycloak-specific.
