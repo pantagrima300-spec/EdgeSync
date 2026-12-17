@@ -79,6 +79,19 @@ function requireTask(tasks: Y.Map<TaskMap>, id: string): TaskMap {
   return map
 }
 
+/**
+ * A random UUID (v4). crypto.randomUUID exists only on secure pages (https, localhost): on plain http, for example
+ * the web app opened through a LAN address, it is missing and adding a task would crash. getRandomValues exists everywhere.
+ */
+export function newTaskId(): string {
+  if (typeof crypto.randomUUID === 'function') return crypto.randomUUID()
+  const b = crypto.getRandomValues(new Uint8Array(16))
+  b[6] = (b[6] & 0x0f) | 0x40 // version 4
+  b[8] = (b[8] & 0x3f) | 0x80 // RFC 4122 variant
+  const h = Array.from(b, (x) => x.toString(16).padStart(2, '0')).join('')
+  return `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20)}`
+}
+
 export function addTask(
   tasks: Y.Map<TaskMap>,
   input: { title: string; column: ColumnId },
@@ -86,7 +99,7 @@ export function addTask(
   assertWritable(tasks.doc)
   const title = validateTitle(input.title)
   if (!isColumnId(input.column)) throw new TaskValidationError(`Unknown column: ${input.column}`)
-  const id = crypto.randomUUID()
+  const id = newTaskId()
   docOf(tasks).transact(() => {
     const inColumn = listTasks(tasks).filter((t) => t.column === input.column)
     const order = inColumn.length === 0 ? 1 : inColumn[inColumn.length - 1].order + 1

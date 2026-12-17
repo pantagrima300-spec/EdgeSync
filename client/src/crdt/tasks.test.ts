@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import * as Y from 'yjs'
 import { createReplica, syncReplicas } from '../test/helpers.ts'
 import type { TaskMap } from './schema.ts'
@@ -8,12 +8,34 @@ import {
   groupByColumn,
   listTasks,
   moveTask,
+  newTaskId,
   readTask,
   TaskValidationError,
   updateTitle,
 } from './tasks.ts'
 
 const snapshot = (r: ReturnType<typeof createReplica>) => JSON.stringify(listTasks(r.tasks))
+
+describe('task ids on a page that is not a secure context (plain http)', () => {
+  const V4 = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/
+  afterEach(() => vi.unstubAllGlobals())
+
+  it('still adds a task when crypto.randomUUID is missing', () => {
+    vi.stubGlobal('crypto', { getRandomValues: globalThis.crypto.getRandomValues.bind(globalThis.crypto) })
+    const { tasks } = createReplica()
+    const id = addTask(tasks, { title: 'on http', column: 'todo' })
+    expect(id).toMatch(V4)
+    expect(readTask(id, tasks.get(id)!)!.title).toBe('on http')
+  })
+
+  it('makes well-formed version 4 ids that do not repeat, with or without randomUUID', () => {
+    const withNative = Array.from({ length: 50 }, newTaskId)
+    vi.stubGlobal('crypto', { getRandomValues: globalThis.crypto.getRandomValues.bind(globalThis.crypto) })
+    const fallback = Array.from({ length: 500 }, newTaskId)
+    for (const id of [...withNative, ...fallback]) expect(id).toMatch(V4)
+    expect(new Set(fallback).size).toBe(500)
+  })
+})
 
 describe('addTask / validation', () => {
   it('creates a task with all schema fields as an independent Y.Map', () => {
