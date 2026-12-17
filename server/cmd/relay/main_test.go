@@ -84,6 +84,38 @@ func TestEnvironmentThenFlagsOverrideDefaults(t *testing.T) {
 	}
 }
 
+func TestKeepaliveFlag(t *testing.T) {
+	cases := map[string]struct {
+		args []string
+		env  map[string]string
+		want time.Duration // as the hub sees it after defaults: negative = off
+	}{
+		"default is 10 s":        {want: 10 * time.Second},
+		"flag sets it":           {args: []string{"--keepalive", "5s"}, want: 5 * time.Second},
+		"environment sets it":    {env: map[string]string{"EDGESYNC_KEEPALIVE": "7s"}, want: 7 * time.Second},
+		"flag beats environment": {args: []string{"--keepalive", "3s"}, env: map[string]string{"EDGESYNC_KEEPALIVE": "7s"}, want: 3 * time.Second},
+	}
+	for name, c := range cases {
+		opts, err := parseConfig(c.args, envOf(c.env), &bytes.Buffer{})
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if got := opts.Server.Hub.Keepalive; got != c.want {
+			t.Errorf("%s: keepalive = %v, want %v", name, got, c.want)
+		}
+	}
+	opts, err := parseConfig([]string{"--keepalive", "0"}, envOf(nil), &bytes.Buffer{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if opts.Server.Hub.Keepalive >= 0 {
+		t.Errorf("--keepalive 0 must turn it off, got %v", opts.Server.Hub.Keepalive)
+	}
+	if _, err := parseConfig([]string{"--keepalive", "-1s"}, envOf(nil), &bytes.Buffer{}); err == nil {
+		t.Error("a negative keepalive was accepted")
+	}
+}
+
 func TestParseConfigRejectsBadInput(t *testing.T) {
 	cases := map[string]struct {
 		args []string

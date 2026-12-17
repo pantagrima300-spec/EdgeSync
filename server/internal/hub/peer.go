@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"sync/atomic"
+	"time"
 
 	"edgesync/server/internal/protocol"
 )
@@ -114,6 +115,25 @@ func (p *peer) writeLoop() {
 	if !p.writePreamble() {
 		return
 	}
+	// Keepalive: after Keepalive without any write, send an empty awareness frame. This goroutine is the only
+	// writer on the connection, so it needs no lock and never touches the send queue (no slow-consumer effect).
+	var idle <-chan time.Time
+	var timer *time.Timer
+	rearm := func() {}
+	if k := p.cfg.Keepalive; k > 0 {
+		timer = time.NewTimer(k)
+		defer timer.Stop()
+		idle = timer.C
+		rearm = func() {
+			if !timer.Stop() {
+				select {
+				case <-timer.C:
+				default:
+				}
+			}
+			timer.Reset(k)
+		}
+	}
 	for {
 		select {
 		case msg, ok := <-p.send:
@@ -123,6 +143,12 @@ func (p *peer) writeLoop() {
 			if !p.write(msg) {
 				return
 			}
+			rearm()
+		case <-idle:
+			if !p.writeUncounted(keepaliveFrame) {
+				return
+			}
+			timer.Reset(p.cfg.Keepalive)
 		case <-p.ctx.Done():
 			return
 		}
@@ -168,7 +194,19 @@ func (p *peer) writePreamble() bool {
 	return true
 }
 
+// keepaliveFrame is what an idle peer receives: 01 01 00 (awareness, 1 byte long, zero clients).
+var keepaliveFrame = protocol.Frame{Type: protocol.TypeAwareness, Payload: protocol.EmptyAwarenessUpdate}.Encode()
+
 func (p *peer) write(msg []byte) bool {
+	if !p.writeUncounted(msg) {
+		return false
+	}
+	p.stats.framesOut.Add(1)
+	return true
+}
+
+// writeUncounted writes without adding to frames_out (keepalives are not room traffic).
+func (p *peer) writeUncounted(msg []byte) bool {
 	ctx, cancel := context.WithTimeout(p.ctx, p.cfg.WriteTimeout)
 	err := p.conn.Write(ctx, msg)
 	cancel()
@@ -177,6 +215,5 @@ func (p *peer) write(msg []byte) bool {
 		p.kick(CloseTryAgainLater, "write failed or timed out")
 		return false
 	}
-	p.stats.framesOut.Add(1)
 	return true
 }

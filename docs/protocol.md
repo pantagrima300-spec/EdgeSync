@@ -62,6 +62,13 @@ idempotently, so replays are safe.
 - Exact duplicates (SHA-256 of the payload) are dropped and counted in `duplicates`.
 - `Awareness`: cached per peer, broadcast to the others, never stored.
 
+**Keepalive (relay -> client).** A peer that has been sent nothing for 10 s (`-keepalive`, `EDGESYNC_KEEPALIVE`; 0 turns it off) receives
+the 3 bytes `01 01 00`: an Awareness frame whose update names no client. It is sent by the peer's writer goroutine, outside the send queue,
+and is not counted in `frames_out`. Why: y-websocket 3.1.0 closes and re-opens its socket when it has received nothing for 30 s (a constant
+in the library, checked every 3 s), and a client alone in a room receives nothing, so it reconnected about every 33 s. Applying the frame
+changes nothing and the client sends no reply (tested on the real provider). Clients need no change; WebSocket pings (30 s) do not help,
+because the library only looks at messages.
+
 **Rooms** are owned by one goroutine each; every peer has a reader and a writer goroutine.
 
 **Persistence (optional, M4b).** With a database URL the relay is backed by Postgres; without one it
@@ -193,6 +200,7 @@ revoked, only workspace access; no rate limiting; no email is sent for an invite
 | Per-peer send buffer | 256 frames; a full buffer closes the slow peer with 1013 |
 | Per-room update log | 64 MiB; when full, the *sender* is closed with 1013 |
 | Ping interval / pong deadline | 30 s / 10 s |
+| Keepalive frame to an idle peer | after 10 s with nothing sent (`-keepalive`, 0 = off) |
 | Write timeout | 10 s |
 | Inbound rate limit | not implemented |
 

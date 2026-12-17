@@ -154,6 +154,8 @@ func parseConfig(args []string, getenv func(string) string, out io.Writer) (opti
 	fs.IntVar(&cfg.Hub.MaxLogBytes, "max-log-bytes", cfg.Hub.MaxLogBytes, "per-room in-memory update log cap in bytes")
 	fs.IntVar(&cfg.Hub.SendBuffer, "send-buffer", cfg.Hub.SendBuffer, "frames queued per peer before it is dropped as too slow")
 	fs.DurationVar(&cfg.Hub.WriteTimeout, "write-timeout", cfg.Hub.WriteTimeout, "per-write deadline")
+	keepalive := cfg.Hub.Keepalive
+	fs.DurationVar(&keepalive, "keepalive", keepalive, "send an empty awareness frame to a peer that has been sent nothing for this long, so a client alone in a room is not dropped by y-websocket's 30 s silence rule (0 disables)")
 	fs.DurationVar(&cfg.PingInterval, "ping-interval", cfg.PingInterval, "liveness ping interval")
 	fs.DurationVar(&cfg.PongTimeout, "pong-timeout", cfg.PongTimeout, "time to wait for a pong")
 	fs.DurationVar(&cfg.ShutdownTimeout, "shutdown-timeout", cfg.ShutdownTimeout, "graceful shutdown bound")
@@ -217,6 +219,13 @@ func parseConfig(args []string, getenv func(string) string, out io.Writer) (opti
 	}
 	if retain <= 0 || purgeEvery < 0 {
 		return options{}, errors.New("--retain-retired must be positive and --purge-interval not negative")
+	}
+	if keepalive < 0 {
+		return options{}, errors.New("--keepalive must not be negative (0 disables it)")
+	}
+	cfg.Hub.Keepalive = keepalive
+	if keepalive == 0 {
+		cfg.Hub.Keepalive = -1 // hub convention: zero means "default", negative means off
 	}
 	if err := cfg.Validate(); err != nil {
 		return options{}, err

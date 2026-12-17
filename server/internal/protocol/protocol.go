@@ -47,6 +47,9 @@ var (
 	EmptyUpdate = []byte{0x00, 0x00}
 	// EmptyStateVector is Y.encodeStateVector of a brand-new doc.
 	EmptyStateVector = []byte{0x00}
+	// EmptyAwarenessUpdate is an awareness update that names no client (a varuint count of 0). Applying it changes
+	// nothing and a client does not answer it, so the relay uses it as a keepalive (see hub.Config.Keepalive).
+	EmptyAwarenessUpdate = []byte{0x00}
 )
 
 var (

@@ -15,6 +15,10 @@ type Config struct {
 	MaxLogBytes      int           // per-room update log cap; default 64 MiB
 	WriteTimeout     time.Duration // per-write deadline; default 10 s
 	MaxUnknownFrames int           // unknown-type frames tolerated per connection; default 3
+	// Keepalive: a peer that has been sent nothing for this long gets an empty awareness frame. y-websocket clients
+	// reconnect when they receive nothing for 30 s, and a client alone in a room never would. Default 10 s;
+	// negative turns it off (the relay flag maps 0 to that).
+	Keepalive time.Duration
 
 	// ---- persistence (all ignored when Store is nil) ----
 	Store           Store         // nil = rooms live in memory only (the M3 behaviour)
@@ -48,6 +52,7 @@ func DefaultConfig() Config {
 		MaxLogBytes:      64 << 20,
 		WriteTimeout:     10 * time.Second,
 		MaxUnknownFrames: 3,
+		Keepalive:        10 * time.Second,
 
 		LoadTimeout:     10 * time.Second,
 		PersistTimeout:  10 * time.Second,
@@ -88,6 +93,9 @@ func (c Config) WithDefaults() Config {
 	}
 	if c.MaxUnknownFrames <= 0 {
 		c.MaxUnknownFrames = d.MaxUnknownFrames
+	}
+	if c.Keepalive == 0 {
+		c.Keepalive = d.Keepalive
 	}
 	// Logger is deliberately NOT defaulted here: Validate() calls WithDefaults long before the server
 	// hands over its own logger, and a discard logger filled in this early would win for good.
