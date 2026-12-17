@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react'
+import { useEffect, useState, type FormEvent } from 'react'
 import { AuthError, type AuthProvider } from '../auth/provider.ts'
 
 interface Props {
@@ -11,7 +11,13 @@ export function SignIn({ auth, onLocal }: Props) {
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
   const [busy, setBusy] = useState(false)
-  const [error, setError] = useState<string | null>(null)
+  const [error, setError] = useState<string | null>(() => auth.takeNotice?.() ?? null)
+
+  // A sign-in that finishes outside the page (Android: the system browser) reports a failure through the provider.
+  useEffect(() => auth.onChange(() => {
+    const n = auth.takeNotice?.()
+    if (n) setError(n)
+  }), [auth])
 
   const submit = async (e: FormEvent) => {
     e.preventDefault()
@@ -26,6 +32,37 @@ export function SignIn({ auth, onLocal }: Props) {
     } finally {
       setBusy(false)
     }
+  }
+
+  const redirect = async () => {
+    if (busy) return
+    setBusy(true)
+    setError(null)
+    try {
+      await auth.beginSignIn?.() // leaves the page; if it returns, something went wrong
+    } catch {
+      setError('Could not reach the sign-in server. Check your connection and try again.')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  if (auth.kind === 'redirect') {
+    return (
+      <main className="signin">
+        <h2>Sign in to sync</h2>
+        <p className="muted">
+          Signing in lets you open shared workspaces. Your work always stays on this device first.
+        </p>
+        {error && <p className="form-error" role="alert">{error}</p>}
+        <button type="button" className="btn-primary" disabled={busy} onClick={redirect}>
+          {busy ? 'Opening sign-in…' : 'Sign in'}
+        </button>
+        <button type="button" className="btn-small" onClick={onLocal}>
+          Continue without signing in (this device only)
+        </button>
+      </main>
+    )
   }
 
   return (

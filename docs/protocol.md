@@ -122,12 +122,17 @@ Off by default (local mode, as in M3/M4c). On when the relay has a key source: `
 `-jwt-issuer` to pin the issuer. Authentication without a database is refused at startup, and a
 database-backed relay on a non-loopback address without authentication is refused unless `-insecure`.
 
-**Tokens** are Supabase access tokens. The accepted algorithms are an allow-list set by the operator's
+**Tokens** are Supabase access tokens, or ID tokens from any OpenID Connect provider (docs/auth.md). The accepted algorithms are an allow-list set by the operator's
 configuration, never by the token: HS256 verifies only with the shared secret, RS256/ES256 only with a key
 of the matching type from the JWKS (looked up by `kid`), `alg: none` and everything else is refused.
-`exp` is required (5 s leeway), `aud` must be `authenticated`, `iss` must match when configured, `sub`
+`exp` is required (5 s leeway), `aud` must equal the configured audience (`-jwt-audience` / `EDGESYNC_JWT_AUDIENCE`; default `authenticated`, which is what Supabase sends; a standard OpenID Connect provider sends its client id), `iss` must match when configured, `sub`
 must be present. The JWKS is cached (10 min), refreshed on an unknown `kid` at most every 30 s, and the last
 good set keeps working through an outage. Verification errors are deliberately uniform.
+
+**User ids.** The database keys users by UUID. A `sub` that is already a UUID (Supabase) is used as it is. Any other `sub`
+(Dex, Keycloak and others send opaque strings) is mapped to a UUIDv5 over `issuer NUL sub` with a fixed namespace
+(`canonicalSubject` in `server/internal/auth/auth.go`): deterministic, so a person keeps their workspaces across logins and
+relay restarts, and scoped by issuer, so two providers can never produce the same user. Never change the namespace.
 
 **WebSocket:** `/ws/{uuid}?token=<jwt>` (browsers cannot set headers on a WebSocket; `Authorization: Bearer`
 also works for other clients). Everything is decided BEFORE the upgrade, as an ordinary HTTP status:

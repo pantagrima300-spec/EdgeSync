@@ -12,15 +12,19 @@ package auth
 
 import (
 	"context"
+	"crypto/sha1"
+	"encoding/hex"
 	"errors"
 	"fmt"
+	"regexp"
 	"strings"
 	"time"
 
 	"github.com/golang-jwt/jwt/v5"
 )
 
-// Audience is what Supabase puts in `aud` for a signed-in user.
+// Audience is what Supabase puts in `aud` for a signed-in user, and the default when Config.Audience is empty.
+// A standard OIDC provider (Dex, Keycloak) sets `aud` to the client id instead: configure it explicitly.
 const Audience = "authenticated"
 
 var (
@@ -38,6 +42,9 @@ type Config struct {
 	Secret []byte
 	// JWKSURL serves the public keys for RS256/ES256 tokens. https, or http on a loopback host (tests).
 	JWKSURL string
+	// Audience is the required `aud` value. Empty means "authenticated" (Supabase). It is never optional:
+	// a token for another application at the same issuer must not be accepted.
+	Audience string
 	// Issuer, when non-empty, must equal the token's `iss`.
 	Issuer string
 	// Leeway tolerates small clock differences between the issuer and this relay. Default 5 s.
@@ -94,6 +101,9 @@ func New(cfg Config) (*Verifier, error) {
 	if len(cfg.Secret) > 0 && len(cfg.Secret) < 16 {
 		return nil, errors.New("auth: JWT secret is too short to be safe (need at least 16 bytes)")
 	}
+	if cfg.Audience == "" {
+		cfg.Audience = Audience
+	}
 	if cfg.Leeway <= 0 {
 		cfg.Leeway = 5 * time.Second
 	}
@@ -115,7 +125,7 @@ func New(cfg Config) (*Verifier, error) {
 	}
 	opts := []jwt.ParserOption{
 		jwt.WithValidMethods(methods),
-		jwt.WithAudience(Audience),
+		jwt.WithAudience(cfg.Audience),
 		jwt.WithExpirationRequired(),
 		jwt.WithLeeway(cfg.Leeway),
 		jwt.WithTimeFunc(cfg.Now),
@@ -166,5 +176,33 @@ func (v *Verifier) Verify(ctx context.Context, token string) (Claims, error) {
 	if !ok || !parsed.Valid || rc.Subject == "" || rc.ExpiresAt == nil {
 		return Claims{}, ErrInvalidToken
 	}
-	return Claims{Subject: rc.Subject, Expires: rc.ExpiresAt.Time, Email: rc.verifiedEmail()}, nil
+	return Claims{Subject: canonicalSubject(rc.Issuer, rc.Subject), Expires: rc.ExpiresAt.Time, Email: rc.verifiedEmail()}, nil
+}
+
+// subjectNamespace is the fixed UUIDv5 namespace for identities from issuers whose subjects are not UUIDs.
+// Never change it: every stored user id derived from such a subject would change with it.
+var subjectNamespace = [16]byte{0x6f, 0x1e, 0x3a, 0x52, 0x8c, 0x47, 0x4d, 0x2b, 0x9a, 0x5e, 0x0b, 0x7c, 0x1d, 0x9e, 0x4f, 0x10}
+
+var uuidShape = regexp.MustCompile(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$`)
+
+// canonicalSubject turns a token subject into the UUID the database uses as a user id.
+//
+// Supabase subjects already are UUIDs and pass through untouched. A standard OpenID Connect provider (Dex,
+// Keycloak, ...) uses an opaque string, so it is mapped to a UUIDv5 over "issuer NUL subject". The issuer is
+// part of the name so that two providers can never produce the same user, and the mapping is deterministic so
+// a person keeps their workspaces across logins and relay restarts.
+func canonicalSubject(issuer, sub string) string {
+	if uuidShape.MatchString(sub) {
+		return sub
+	}
+	h := sha1.New()
+	h.Write(subjectNamespace[:])
+	h.Write([]byte(issuer))
+	h.Write([]byte{0})
+	h.Write([]byte(sub))
+	sum := h.Sum(nil)[:16]
+	sum[6] = sum[6]&0x0f | 0x50 // version 5
+	sum[8] = sum[8]&0x3f | 0x80 // RFC 4122 variant
+	s := hex.EncodeToString(sum)
+	return s[0:8] + "-" + s[8:12] + "-" + s[12:16] + "-" + s[16:20] + "-" + s[20:32]
 }

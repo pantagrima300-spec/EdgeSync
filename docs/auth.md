@@ -3,11 +3,16 @@
 The relay side (token checks, roles, REST) is in `protocol.md` > "Authentication and roles". This page is
 the client half and how to connect it to a real Supabase project.
 
+> **Two ways to sign in.** This page was written for Supabase. The app can instead use **any OpenID Connect provider**; the
+> repository ships a self-hosted one (Dex). See [Your own sign-in server](#your-own-sign-in-server-openid-connect-dex)
+> below. Supabase is not needed for that and was not used to test it.
+
 ## Modes
 
 | Environment | What the app does |
 | --- | --- |
 | `VITE_SUPABASE_URL` / `VITE_SUPABASE_ANON_KEY` both empty | **Local-only mode**, unchanged from before M4e: one workspace, no sign-in, sync to `VITE_RELAY_URL` if it is reachable. Use it with a relay that has no authentication. |
+| `VITE_OIDC_ISSUER` and `VITE_OIDC_CLIENT_ID` both set | Sign-in screen with one **Sign in** button that leaves for the provider's own login page (OpenID Connect, below). Wins over Supabase if both are set. |
 | both set | Sign-in screen. Signed out you can still "continue without signing in": a device-only workspace with sync **off**. Signed in: the workspace list, then the workspace. |
 
 ## How a signed-in session flows
@@ -136,3 +141,74 @@ locally signed tokens. Not checked: a real provider's email claim, two real brow
   is the way to work offline in that case.
 - `auth/devProvider.ts` exists only for development (`VITE_DEV_FAKE_AUTH=1` under `npm run dev`) and is removed
   from production builds (checked by searching the built bundle for its storage key).
+
+## Your own sign-in server (OpenID Connect, Dex)
+
+The app signs in with the standard **authorization-code flow with PKCE** against any OpenID Connect provider. The repository
+ships a configuration for **Dex**, a small self-hosted provider. Nothing here needs a Supabase account, and the app never
+sees or stores a password: the person types it on the provider's page.
+
+### How it works
+
+1. **Sign in** fetches the provider's discovery document and sends the person to its login page with a random `state`, a
+   `nonce` and a PKCE challenge (S256). The matching secrets stay in `sessionStorage` (single use, 10 minutes).
+2. The provider redirects back with a one-time `code`. The app checks `state`, exchanges the code (with the PKCE verifier) at the token
+   endpoint, and checks the **ID token**: `iss`, `aud` (our client id), `nonce`, `exp`.
+3. **The relay is given the ID token**, not the access token: its `aud` is the client id, and it carries `email` and
+   `email_verified` (invitations are matched on a verified email). The relay verifies the signature against the provider's keys (`-jwks-url`).
+4. The session (ID token and refresh token) is kept in `localStorage`, so it survives restarts and works offline. The app renews the token
+   a minute before it expires; the relay ends a socket when its token expires, and the app reconnects with the new one.
+   *Trade-off:* script running in the page could read those tokens, as with any browser app that stays signed in.
+5. Safety rules, each with tests: endpoints must be on the issuer's own origin; the issuer must be https (http only on
+   loopback, for development); a callback without this tab's `state` is ignored; refresh is single-flight (refresh tokens rotate); a
+   network failure keeps the session, only a refusal by the provider ends it.
+
+### Settings
+
+| Where | Setting | Meaning |
+| --- | --- | --- |
+| apps (build time) | `VITE_OIDC_ISSUER`, `VITE_OIDC_CLIENT_ID` | provider URL (as in its discovery document) and client id |
+| relay | `-jwks-url` / `EDGESYNC_JWKS_URL` | the provider's keys, e.g. `https://host/dex/keys` |
+| relay | `-jwt-issuer` / `EDGESYNC_JWT_ISSUER` | must equal the token's `iss` |
+| relay | `-jwt-audience` / `EDGESYNC_JWT_AUDIENCE` | must equal the client id (default `authenticated` is Supabase's value) |
+
+The provider's `sub` is an opaque string; the relay maps it to a stable UUID (docs/protocol.md "User ids").
+
+### Deploying Dex with the production overlay
+
+```powershell
+copy deploy\dex\config.example.yaml deploy\dex\config.yaml     # git-ignored; replace example.com with your DOMAIN
+.\scripts\dex-hash.ps1                                            # asks for a password (hidden), prints a hash for staticPasswords
+docker compose -f compose.yaml -f compose.prod.yaml --profile dex up --build -d      # podman compose works the same
+```
+
+Caddy serves Dex under `https://DOMAIN/dex`; the relay reaches it through Caddy under the same name (a network alias), so the certificate is the real one.
+People are listed in the config by hand; Dex has no sign-up page. To use an existing account (GitHub, Google, Microsoft, a company
+directory) add a Dex connector instead.
+
+The apps call the provider's discovery and token endpoints themselves, so the provider must list each app origin under
+`web.allowedOrigins` (CORS): `https://DOMAIN` (web), `http://tauri.localhost` (Windows app), `https://localhost` (Android), and each
+redirect URI: `https://DOMAIN/`, `http://tauri.localhost/`, `https://localhost/`, `app.edgesync.mobile:/callback`. The example config has all of them.
+
+### Per app
+
+- **Web / PWA:** redirects to the provider and back to `https://DOMAIN/`.
+- **Windows app:** the provider's page opens in the app's own window and the redirect returns to `http://tauri.localhost/`. While it shows a
+  remote page, every Tauri command is refused (`not allowed by ACL`): checked.
+- **Android app:** the system browser (Chrome Custom Tab) does the sign-in and returns through `app.edgesync.mobile:/callback` ([android.md](android.md)).
+
+### Verification status (OpenID Connect)
+
+| Item | Status |
+| --- | --- |
+| Provider logic: 20 mutation checks over state, nonce, audience, issuer, expiry, PKCE, endpoint origin, refresh | run, all caught |
+| Real Dex v2.45.1 (local): sign in in real Edge, create a workspace, sync, reload, silent refresh, sign out | run, passed |
+| Live token expiry: with 2-minute tokens the app stayed in sync for 200 s (8 relay connections, renewed each time) | run, passed |
+| Relay: audience setting, subject mapping (independent test vector, 8 mutation checks) | run, passed |
+| Windows app against Dex: sign-in inside the window, workspace synced; remote page cannot call Tauri commands | run, passed |
+| Android app against Dex: browser hand-off requested, redirect delivered through the intent filter, sign-in finished and synced | run, passed (Chrome's own screen not exercised) |
+| `compose.prod.yaml` with Dex: config renders; Dex starts read-only, non-root, with a fresh volume; password hash helper accepts the right password and refuses a wrong one | run, passed |
+| **Real domain, Caddy certificate, relay reaching Dex through Caddy** | **not verified** |
+| A real phone, a clean Windows machine | **not verified** |
+| Password reset, sign-up, user management | **not provided** (edit the Dex config; or use a connector) |
+| Signing out of the app does not end a session at the provider (Dex has no end-session endpoint); the next Sign in asks for the password again | by design |

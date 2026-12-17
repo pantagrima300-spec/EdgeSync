@@ -9,19 +9,45 @@ services:
   relay:
     environment:
       # Browsers send the page's host (and port, if not the default) as the WebSocket Origin; it must match.
-      EDGESYNC_ALLOWED_ORIGINS: ${PUBLIC_HOST:-${DOMAIN:?set DOMAIN in .env (your public host name)}}
+      # tauri.localhost = the Windows desktop app, localhost = the Android app: both send those as their Origin.
+      EDGESYNC_ALLOWED_ORIGINS: ${PUBLIC_HOST:-${DOMAIN:?set DOMAIN in .env (your public host name)}},tauri.localhost,localhost
+      # With `--profile dex` the relay trusts the bundled sign-in server. It reaches it through Caddy under the public
+      # name (see the alias on the caddy service), so the certificate is the real one. Another provider: set these in .env.
+      EDGESYNC_JWKS_URL: ${EDGESYNC_JWKS_URL:-https://${DOMAIN}/dex/keys}
+      EDGESYNC_JWT_ISSUER: ${EDGESYNC_JWT_ISSUER:-https://${DOMAIN}/dex}
+      EDGESYNC_JWT_AUDIENCE: ${EDGESYNC_JWT_AUDIENCE:-edgesync-web}
 
   web:
     build:
       args:
         # Compiled into the app, so changing the domain means rebuilding (--build). wss:// because the page is https://.
         VITE_RELAY_URL: wss://${PUBLIC_HOST:-${DOMAIN:?set DOMAIN in .env (your public host name)}}/ws
+        VITE_OIDC_ISSUER: ${VITE_OIDC_ISSUER:-https://${DOMAIN}/dex}
+        VITE_OIDC_CLIENT_ID: ${VITE_OIDC_CLIENT_ID:-edgesync-web}
+
+  # The sign-in server. Only started with `--profile dex`; needs deploy/dex/config.yaml (see config.example.yaml).
+  dex:
+    profiles: [dex]
+    image: ghcr.io/dexidp/dex:v2.45.1
+    command: ["dex", "serve", "/etc/dex/config.yaml"]
+    volumes:
+      - ./deploy/dex/config.yaml:/etc/dex/config.yaml:ro
+      - dex-data:/var/dex      # signing keys and refresh tokens
+    read_only: true
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    restart: unless-stopped
 
   caddy:
     image: docker.io/library/caddy:2-alpine
     depends_on:
       - relay
       - web
+    networks:
+      default:
+        aliases:
+          - ${DOMAIN}     # lets the relay reach https://${DOMAIN}/dex/keys from inside the Compose network
     environment:
       DOMAIN: ${DOMAIN:?set DOMAIN in .env (your public host name)}
     ports:
@@ -39,5 +65,6 @@ services:
     restart: unless-stopped
 
 volumes:
+  dex-data:
   caddy-data:
   caddy-config:

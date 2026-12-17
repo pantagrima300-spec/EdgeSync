@@ -350,6 +350,18 @@ func TestAuthFlagsAndTheirRules(t *testing.T) {
 	if err != nil || opts.JWTSecret == "" || opts.JWTIssuer != "https://x/auth/v1" || !opts.Insecure {
 		t.Fatalf("opts = %+v, err = %v", opts, err)
 	}
+	if opts.JWTAudience != "" {
+		t.Errorf("default audience = %q, want empty (the verifier then uses \"authenticated\")", opts.JWTAudience)
+	}
+	opts, err = parseConfig([]string{"-jwt-audience", "edgesync-web", "-insecure"}, envOf(env), io.Discard)
+	if err != nil || opts.JWTAudience != "edgesync-web" {
+		t.Fatalf("flag: opts = %+v, err = %v", opts, err)
+	}
+	env["EDGESYNC_JWT_AUDIENCE"] = "from-env"
+	opts, err = parseConfig([]string{"-insecure"}, envOf(env), io.Discard)
+	if err != nil || opts.JWTAudience != "from-env" {
+		t.Fatalf("env: opts = %+v, err = %v", opts, err)
+	}
 }
 
 func TestADatabaseRelayWithoutAuthRefusesANonLoopbackAddress(t *testing.T) {

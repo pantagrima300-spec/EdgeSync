@@ -30,6 +30,12 @@ Output: `client/src-tauri/target/release/bundle/nsis/EdgeSync_0.1.0_x64-setup.ex
 The window's origin is `http://tauri.localhost` on Windows, so add `tauri.localhost` to the relay's
 `EDGESYNC_ALLOWED_ORIGINS` (comma-separated), next to your web host. Without it the WebSocket upgrade is refused.
 
+## Signing in
+
+With `VITE_OIDC_ISSUER` / `VITE_OIDC_CLIENT_ID` set at build time (see [auth.md](auth.md)), the Sign in button takes the app's own window to the
+provider's login page and the provider redirects back to `http://tauri.localhost/`. Both the provider's CORS list and its redirect URIs must include that origin.
+While the window shows the provider's page, Tauri commands are refused for it (capability `core:default` is granted to the app's own origin only): checked by invoking four commands from the provider's page, all `not allowed by ACL`.
+
 ## Differences from the browser build
 
 - No service worker is registered inside the app (`src/pwa/env.ts`): the files are bundled, so it would add nothing.
@@ -55,6 +61,6 @@ Built the release exe and NSIS installer, then drove the app's window over the W
 - **No auto-update** (needs signing keys). Updating means installing the new version over the old.
 - **CSP `connect-src` is broad** (`ws: wss: http: https:`) because the relay URL is chosen at build time. The page can
   only load its bundled scripts (`script-src 'self'`), so the practical exposure is limited, but it is not a tight allow-list.
-- Not tested: a clean machine without WebView2, macOS, Linux, a real sign-in provider, silent-uninstall data handling
+- Not tested: a clean machine without WebView2, macOS, Linux, silent-uninstall data handling
   (the silent uninstaller leaves the app's profile data in place by design; the interactive one asks).
 - The release build was made with a local test relay address baked in; build your own with your real URL.

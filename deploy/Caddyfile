@@ -14,6 +14,11 @@
 	handle @relay {
 		reverse_proxy relay:8080
 	}
+	# The sign-in server (compose profile "dex"): login page, discovery, token and key endpoints under /dex.
+	@dex path /dex /dex/*
+	handle @dex {
+		reverse_proxy dex:5556
+	}
 	handle {
 		reverse_proxy web:8080
 	}

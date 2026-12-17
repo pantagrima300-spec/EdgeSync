@@ -11,9 +11,11 @@ import (
 	"encoding/json"
 	"encoding/pem"
 	"errors"
+	"fmt"
 	"math/big"
 	"net/http"
 	"net/http/httptest"
+	"regexp"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -321,5 +323,96 @@ func TestAnUnreachableJWKSIsReportedDistinctlyAndLastGoodKeysKeepWorking(t *test
 	c.Advance(10 * time.Minute)
 	if err := verify(v, signWith(t, jwt.SigningMethodRS256, "k1", k1, claims(c, nil))); err != nil {
 		t.Fatalf("outage after load: %v", err)
+	}
+}
+
+func TestConfiguredAudienceIsRequiredExactly(t *testing.T) {
+	c := newClock()
+	v := mustVerifier(t, Config{Secret: secret, Audience: "edgesync-web", Now: c.Now})
+	with := func(aud any) string {
+		return signHS(t, secret, claims(c, func(m jwt.MapClaims) {
+			if aud == nil {
+				delete(m, "aud")
+			} else {
+				m["aud"] = aud
+			}
+		}))
+	}
+	if err := verify(v, with("edgesync-web")); err != nil {
+		t.Fatalf("token for the configured audience refused: %v", err)
+	}
+	// Once an audience is configured, the Supabase default must no longer be accepted, and a token meant for
+	// another application at the same issuer must not work here.
+	for name, tok := range map[string]string{
+		"supabase default":  with("authenticated"),
+		"another client id": with("some-other-app"),
+		"prefix of ours":    with("edgesync"),
+		"no audience":       with(nil),
+	} {
+		if err := verify(v, tok); !errors.Is(err, ErrInvalidToken) {
+			t.Errorf("%s: err = %v, want ErrInvalidToken", name, err)
+		}
+	}
+}
+
+func TestSubjectsThatAreNotUUIDsBecomeStableIssuerScopedUUIDs(t *testing.T) {
+	const iss = "http://localhost:5556/dex"
+	const opaque = "CiQwOGE4Njg0Yi1kYjg4LTRiNzMtOTBhOS0zY2QxNjYxZjU0NjYSBWxvY2Fs" // what Dex sends as `sub`
+
+	got := canonicalSubject(iss, opaque)
+	// Expected value computed independently (node:crypto SHA-1 over namespace|issuer|0|sub, version 5).
+	if want := "98f073bf-2d51-52a5-b1bd-16d188ea7ee3"; got != want {
+		t.Fatalf("canonicalSubject = %s, want %s", got, want)
+	}
+	if !regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-5[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$`).MatchString(got) {
+		t.Fatalf("%q is not a lowercase UUIDv5", got)
+	}
+	if canonicalSubject(iss, opaque) != got {
+		t.Error("not deterministic: a person would lose their workspaces between logins")
+	}
+	if canonicalSubject("https://other.example/dex", opaque) == got {
+		t.Error("two issuers produced the same user for the same subject")
+	}
+	if canonicalSubject(iss, opaque+"x") == got {
+		t.Error("two subjects produced the same user")
+	}
+	// NUL separates issuer from subject, so shifting a character between them changes the result.
+	if canonicalSubject("ab", "c") == canonicalSubject("a", "bc") {
+		t.Error("issuer/subject boundary is ambiguous")
+	}
+}
+
+func TestUUIDSubjectsPassThroughUnchanged(t *testing.T) {
+	for _, s := range []string{
+		"11111111-1111-4111-8111-111111111111",
+		"AAAAAAAA-BBBB-4CCC-8DDD-EEEEEEEEEEEE", // case is the database's business, not ours
+	} {
+		if got := canonicalSubject("https://proj.supabase.co/auth/v1", s); got != s {
+			t.Errorf("canonicalSubject(%q) = %q, want it unchanged", s, got)
+		}
+	}
+}
+
+func TestVerifyReturnsTheMappedSubject(t *testing.T) {
+	c := newClock()
+	const iss = "https://idp.example/dex"
+	v := mustVerifier(t, Config{Secret: secret, Audience: "edgesync-web", Issuer: iss, Now: c.Now})
+	tok := signHS(t, secret, claims(c, func(m jwt.MapClaims) { m["iss"] = iss; m["aud"] = "edgesync-web"; m["sub"] = "opaque-subject" }))
+	got, err := v.Verify(context.Background(), tok)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Subject != canonicalSubject(iss, "opaque-subject") || got.Subject == "opaque-subject" {
+		t.Fatalf("Subject = %q", got.Subject)
+	}
+}
+
+func TestMappedSubjectsAreAlwaysWellFormedUUIDv5(t *testing.T) {
+	shape := regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-5[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$`)
+	for i := 0; i < 300; i++ {
+		s := canonicalSubject("https://idp.example", fmt.Sprintf("subject-%d", i))
+		if !shape.MatchString(s) {
+			t.Fatalf("subject-%d -> %q is not a UUIDv5 (version or variant bits wrong; Postgres and the relay's id check need this shape)", i, s)
+		}
 	}
 }

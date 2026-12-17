@@ -22,6 +22,14 @@ export class AuthError extends Error {
 }
 
 export interface AuthProvider {
+  /** 'redirect' = sign in on the provider's own page (OpenID Connect); default 'password' = email and password in the app. */
+  readonly kind?: 'password' | 'redirect'
+  /** Redirect providers: leave for the provider's sign-in page. */
+  beginSignIn?(): Promise<void>
+  /** Redirect providers: finish a sign-in from the URL the operating system handed back to the app. */
+  completeSignIn?(url: string): Promise<void>
+  /** A message about the last sign-in attempt (e.g. it was cancelled), shown once. */
+  takeNotice?(): string | null
   /** The stored session, or null when signed out. Works without a network where the vendor allows it. */
   getSession(): Promise<Session | null>
   /** Called on sign-in, sign-out and token refresh. Returns an unsubscribe function. */

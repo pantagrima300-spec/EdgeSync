@@ -22,6 +22,22 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
 
+            <!-- The sign-in comes back here: app.edgesync.mobile:/callback?code=... (src/auth/native.ts). An intercepted
+                 code is useless to another app: it also needs the PKCE verifier that never leaves this app. -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="app.edgesync.mobile" />
+            </intent-filter>
+
+            <!-- Appear in the system share sheet for plain text; see MainActivity.handleShare and ShareLink. -->
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="text/plain" />
+            </intent-filter>
+
         </activity>
 
         <provider

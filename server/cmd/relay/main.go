@@ -66,7 +66,7 @@ func run(ctx context.Context, args []string, getenv func(string) string, logOut 
 		defer store.Close()
 		cfg.Hub.Store = hubStore{s: store}
 		if opts.JWTSecret != "" || opts.JWKSURL != "" {
-			verifier, err := auth.New(auth.Config{Secret: []byte(opts.JWTSecret), JWKSURL: opts.JWKSURL, Issuer: opts.JWTIssuer})
+			verifier, err := auth.New(auth.Config{Secret: []byte(opts.JWTSecret), JWKSURL: opts.JWKSURL, Issuer: opts.JWTIssuer, Audience: opts.JWTAudience})
 			if err != nil {
 				return err // auth errors never contain the secret
 			}
@@ -86,7 +86,7 @@ func run(ctx context.Context, args []string, getenv func(string) string, logOut 
 		}
 		logger.Info("persistence enabled (Postgres)", "migrated", opts.Migrate, "compaction", cfg.Hub.CompactEnabled)
 		if cfg.Auth != nil {
-			logger.Info("authentication enabled", "hs256", opts.JWTSecret != "", "jwks", opts.JWKSURL != "", "issuer_checked", opts.JWTIssuer != "")
+			logger.Info("authentication enabled", "hs256", opts.JWTSecret != "", "jwks", opts.JWKSURL != "", "issuer_checked", opts.JWTIssuer != "", "audience", audienceOrDefault(opts.JWTAudience))
 		}
 		if cfg.Hub.CompactEnabled && cfg.Auth == nil {
 			logger.Warn("compaction is on and the relay has no authentication: any client that is asked for a snapshot can replace the workspace snapshot; retired rows are kept for " + opts.RetainRetired.String())
@@ -137,7 +137,7 @@ func parseConfig(args []string, getenv func(string) string, out io.Writer) (opti
 	var databaseURL string
 	var migrate bool
 	var retain, purgeEvery time.Duration
-	var jwksURL, jwtIssuer string
+	var jwksURL, jwtIssuer, jwtAudience string
 	var insecure bool
 	var pprofAddr string
 
@@ -169,6 +169,7 @@ func parseConfig(args []string, getenv func(string) string, out io.Writer) (opti
 	fs.IntVar(&cfg.Hub.MaxSnapshotBytes, "max-snapshot-bytes", cfg.Hub.MaxSnapshotBytes, "largest accepted snapshot upload in bytes")
 	fs.StringVar(&jwksURL, "jwks-url", "", "URL of the identity provider's public keys (RS256/ES256 tokens); turns authentication on. The HS256 secret is read from EDGESYNC_JWT_SECRET only: a flag would be visible in the process list")
 	fs.StringVar(&jwtIssuer, "jwt-issuer", "", "required token issuer (the `iss` claim), e.g. https://<project>.supabase.co/auth/v1")
+	fs.StringVar(&jwtAudience, "jwt-audience", "", "required token audience (the `aud` claim); default \"authenticated\" (Supabase). A standard OIDC provider uses the client id")
 	fs.BoolVar(&insecure, "insecure", false, "allow a database-backed relay WITHOUT authentication on a non-loopback address (local experiments only)")
 	fs.DurationVar(&cfg.SweepInterval, "revoke-sweep", time.Minute, "how often connected users' access is re-checked against the database (0 disables; needs authentication)")
 	fs.StringVar(&pprofAddr, "pprof-addr", "", "serve Go profiling data (pprof, expvar) on this LOOPBACK address, e.g. 127.0.0.1:6060; off by default. Profiles contain whatever is in memory")
@@ -221,7 +222,7 @@ func parseConfig(args []string, getenv func(string) string, out io.Writer) (opti
 		return options{}, err
 	}
 	return options{Server: cfg, Level: level, DatabaseURL: databaseURL, Migrate: migrate, RetainRetired: retain, PurgeInterval: purgeEvery,
-		JWTSecret: jwtSecret, JWKSURL: jwksURL, JWTIssuer: jwtIssuer, Insecure: insecure, PprofAddr: pprofAddr}, nil
+		JWTSecret: jwtSecret, JWKSURL: jwksURL, JWTIssuer: jwtIssuer, JWTAudience: jwtAudience, Insecure: insecure, PprofAddr: pprofAddr}, nil
 }
 
 // options is everything parseConfig produces.
@@ -234,10 +235,11 @@ type options struct {
 	RetainRetired time.Duration
 	PurgeInterval time.Duration
 
-	JWTSecret string // a secret: never log it
-	JWKSURL   string
-	JWTIssuer string
-	Insecure  bool
+	JWTSecret   string // a secret: never log it
+	JWKSURL     string
+	JWTIssuer   string
+	JWTAudience string
+	Insecure    bool
 
 	PprofAddr string // loopback only; empty = no profiler
 }
@@ -250,4 +252,11 @@ func splitList(v string) []string {
 		}
 	}
 	return out
+}
+
+func audienceOrDefault(a string) string {
+	if a == "" {
+		return auth.Audience
+	}
+	return a
 }

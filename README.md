@@ -42,7 +42,7 @@ A Windows desktop build (Tauri) is described in [docs/desktop.md](docs/desktop.m
 
 Phone layout, share-to-EdgeSync and the reconnect merge summary: [docs/mobile.md](docs/mobile.md).
 
-An Android debug APK (Capacitor) is described in [docs/android.md](docs/android.md).
+An Android debug APK (Capacitor) is described in [docs/android.md](docs/android.md). Sign-in with your own server (Dex) for all of them: [docs/auth.md](docs/auth.md#your-own-sign-in-server-openid-connect-dex).
 To also sync two tabs, run the relay in another terminal (in-memory, no database, loopback only):
 
 ```powershell
